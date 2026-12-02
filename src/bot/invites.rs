@@ -416,7 +416,7 @@ pub async fn reconcile_pass(
                 let greeting = trusted::greeting(&runtime.display_name);
                 let content =
                     ruma::events::room::message::RoomMessageEventContent::text_plain(greeting);
-                if let Err(error) = room.send(content).await {
+                if let Err(error) = super::dispatch::send_marked(&room, content).await {
                     let _ = error;
                     tracing::warn!(room_id = %room_id, "Invite greeting was not sent");
                 }

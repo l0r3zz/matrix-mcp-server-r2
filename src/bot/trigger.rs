@@ -8,6 +8,9 @@ pub const MAX_PROCESSED_EVENT_IDS: usize = 1000;
 
 const STALE_AFTER_MS: i64 = 300_000;
 
+/// Content field set on every `m.room.message` this process sends.
+pub const AGENT_MESSAGE_FIELD: &str = "com.agentmatrix.bot";
+
 /// One timeline event, already decrypted when decryption succeeded.
 pub struct Incoming<'a> {
     pub event_id: &'a str,
@@ -21,6 +24,8 @@ pub struct Incoming<'a> {
     pub decrypt_error: Option<&'a str>,
     /// Raw `m.image` content JSON. Absent on every other event.
     pub image_content: Option<&'a str>,
+    /// `true` when the content was sent by this dispatcher.
+    pub from_agent: bool,
 }
 
 /// What the dispatcher does with one event. The first match wins.
@@ -80,7 +85,8 @@ pub fn agent_short(user_id: &str) -> String {
 }
 
 /// Prefixes for `user_id`. A non-empty display name that differs from the
-/// localpart adds three more. A prefix is required in every room.
+/// localpart adds three more. A prefix is required in every room except one
+/// with exactly two joined members.
 pub fn prefixes(user_id: &str, display_name: &str) -> Vec<String> {
     let short = agent_short(user_id);
     let mut prefixes = vec![
@@ -130,6 +136,25 @@ pub fn strip_mention_pills(input: &str) -> String {
     result
 }
 
+/// `true` when `content` carries [`AGENT_MESSAGE_FIELD`].
+pub fn is_agent_message(content: Option<&serde_json::Value>) -> bool {
+    content
+        .and_then(|value| value.get(AGENT_MESSAGE_FIELD))
+        .and_then(serde_json::Value::as_bool)
+        == Some(true)
+}
+
+/// The same content plus [`AGENT_MESSAGE_FIELD`], so another agent does not
+/// treat this reply as a new prompt.
+pub fn mark_agent_message(content: &impl serde::Serialize) -> Option<serde_json::Value> {
+    let mut value = serde_json::to_value(content).ok()?;
+    value.as_object_mut()?.insert(
+        AGENT_MESSAGE_FIELD.to_string(),
+        serde_json::Value::Bool(true),
+    );
+    Some(value)
+}
+
 /// Remainder after the first matching prefix, trimmed. `None` when no prefix matches.
 pub fn triggered_remainder(body: &str, prefixes: &[String]) -> Option<String> {
     let stripped = strip_mention_pills(body).trim().to_string();
@@ -159,7 +184,28 @@ pub fn push_processed(ids: &mut Vec<String>, event_id: &str) {
     }
 }
 
+/// Prompt text for one body.
+///
+/// A matching prefix wins in every room. In a direct room the whole body is
+/// the prompt when no prefix matches, unless this process sent the message.
+fn prompt_body(body: &str, prefixes: &[String], direct: bool, from_agent: bool) -> Option<String> {
+    if let Some(remainder) = triggered_remainder(body, prefixes) {
+        return Some(remainder);
+    }
+    if direct && !from_agent {
+        let stripped = strip_mention_pills(body);
+        let trimmed = stripped.trim();
+        if !trimmed.is_empty() {
+            return Some(trimmed.to_string());
+        }
+    }
+    None
+}
+
 /// Classify one event. `processed` is the list already stored, newest at the end.
+///
+/// `direct` is true only for a room with exactly two joined members. Those
+/// rooms accept the other member's text with no prefix.
 pub fn classify(
     event: &Incoming<'_>,
     session_user_id: &str,
@@ -167,6 +213,7 @@ pub fn classify(
     identity: &str,
     processed: &[String],
     now_ms: i64,
+    direct: bool,
 ) -> Decision {
     if event.sender == session_user_id {
         return Decision::DropSelf;
@@ -187,7 +234,9 @@ pub fn classify(
         };
     }
     if event.is_room_message && event.msgtype == Some("m.image") {
-        let Some(remainder) = triggered_remainder(event.body.unwrap_or(""), prefixes) else {
+        let Some(remainder) =
+            prompt_body(event.body.unwrap_or(""), prefixes, direct, event.from_agent)
+        else {
             return Decision::NoTrigger;
         };
         return Decision::ImagePrompt { caption: remainder };
@@ -195,7 +244,8 @@ pub fn classify(
     if !event.is_room_message || event.msgtype != Some("m.text") {
         return Decision::DropNotText;
     }
-    let Some(remainder) = triggered_remainder(event.body.unwrap_or(""), prefixes) else {
+    let Some(remainder) = prompt_body(event.body.unwrap_or(""), prefixes, direct, event.from_agent)
+    else {
         return Decision::NoTrigger;
     };
     if remainder.is_empty() {
@@ -234,6 +284,7 @@ mod tests {
             body: Some(body),
             decrypt_error: None,
             image_content: None,
+            from_agent: false,
         }
     }
 
@@ -269,6 +320,7 @@ mod tests {
             IDENTITY,
             &[],
             1_000_000,
+            false,
         );
         assert_eq!(decision, Decision::FastReply("PONG".to_string()));
         assert_eq!(
@@ -279,6 +331,7 @@ mod tests {
                 IDENTITY,
                 &[],
                 1_000_000,
+                false
             ),
             Decision::FastReply("Hello! I'm Agent Zero, online and ready.".to_string())
         );
@@ -290,6 +343,7 @@ mod tests {
                 IDENTITY,
                 &[],
                 1_000_000,
+                false
             ),
             Decision::FastReply(format!("I'm {IDENTITY} ({SESSION})."))
         );
@@ -314,7 +368,8 @@ mod tests {
                 &prefixes(SESSION, ""),
                 IDENTITY,
                 &[],
-                1_300_000
+                1_300_000,
+                false
             ),
             Decision::FastReply("PONG".to_string())
         );
@@ -329,7 +384,8 @@ mod tests {
                 &prefixes(SESSION, ""),
                 IDENTITY,
                 &[],
-                1_000_000 + 300_001
+                1_000_000 + 300_001,
+                false
             ),
             Decision::DropStale
         );
@@ -344,6 +400,7 @@ mod tests {
             IDENTITY,
             &[],
             1_000_000,
+            false,
         );
         assert_eq!(decision, Decision::DropSelf);
         assert!(decision.record_event_id());
@@ -363,7 +420,8 @@ mod tests {
                 &prefixes(SESSION, ""),
                 IDENTITY,
                 &[],
-                1_000_000
+                1_000_000,
+                false
             ),
             Decision::DropNotText
         );
@@ -380,6 +438,7 @@ mod tests {
             body: None,
             decrypt_error: Some("missing_key"),
             image_content: None,
+            from_agent: false,
         };
         let decision = classify(
             &event,
@@ -388,6 +447,7 @@ mod tests {
             IDENTITY,
             &[],
             1_000_000,
+            false,
         );
         match &decision {
             Decision::UnableToDecrypt { event_id, reason } => {
@@ -410,6 +470,7 @@ mod tests {
                 IDENTITY,
                 &[],
                 1_000_000,
+                false
             ),
             Decision::NoTrigger
         );
@@ -421,6 +482,7 @@ mod tests {
                 IDENTITY,
                 &["$evt".to_string()],
                 1_000_000,
+                false
             ),
             Decision::DropDuplicate
         );
@@ -432,6 +494,7 @@ mod tests {
                 IDENTITY,
                 &[],
                 1_000_000,
+                false
             ),
             Decision::FastReply("PONG".to_string())
         );
@@ -446,6 +509,7 @@ mod tests {
             IDENTITY,
             &[],
             1_000_000,
+            false,
         );
         assert_eq!(decision, Decision::Dispatch("what is the time".to_string()));
         assert!(decision.reply_body().is_none());
@@ -468,7 +532,8 @@ mod tests {
                 &prefixes(SESSION, ""),
                 IDENTITY,
                 &[],
-                1_000_000
+                1_000_000,
+                false
             ),
             Decision::NoTrigger
         );
@@ -484,7 +549,8 @@ mod tests {
                 &prefixes(SESSION, ""),
                 IDENTITY,
                 &[],
-                1_000_000
+                1_000_000,
+                false
             ),
             Decision::ImagePrompt {
                 caption: String::new()
@@ -503,6 +569,7 @@ mod tests {
                 IDENTITY,
                 &[],
                 1_000_000,
+                false,
             );
             assert!(
                 matches!(decision, Decision::ImagePrompt { .. }),
@@ -522,7 +589,8 @@ mod tests {
                     &prefixes(SESSION, ""),
                     IDENTITY,
                     &[],
-                    1_000_000
+                    1_000_000,
+                    false
                 ),
                 Decision::DropNotText,
                 "{msgtype}"
@@ -541,6 +609,7 @@ mod tests {
             body: Some("agent0-5: look"),
             decrypt_error: Some("missing_key"),
             image_content: None,
+            from_agent: false,
         };
         match classify(
             &event,
@@ -549,6 +618,7 @@ mod tests {
             IDENTITY,
             &[],
             1_000_000,
+            false,
         ) {
             Decision::UnableToDecrypt { event_id, reason } => {
                 assert_eq!(event_id, "$secret");
@@ -556,5 +626,110 @@ mod tests {
             }
             other => panic!("expected unable to decrypt, got {other:?}"),
         }
+    }
+
+    #[test]
+    fn a_direct_room_accepts_text_without_a_prefix() {
+        let decision = classify(
+            &text(OTHER, "ping"),
+            SESSION,
+            &prefixes(SESSION, ""),
+            IDENTITY,
+            &[],
+            1_000_000,
+            true,
+        );
+        assert_eq!(decision, Decision::FastReply("PONG".to_string()));
+        assert_eq!(
+            classify(
+                &text(OTHER, "what is the time"),
+                SESSION,
+                &prefixes(SESSION, ""),
+                IDENTITY,
+                &[],
+                1_000_000,
+                true,
+            ),
+            Decision::Dispatch("what is the time".to_string())
+        );
+        assert_eq!(
+            classify(
+                &text(OTHER, "agent0-5: hello"),
+                SESSION,
+                &prefixes(SESSION, ""),
+                IDENTITY,
+                &[],
+                1_000_000,
+                true,
+            ),
+            Decision::FastReply("Hello! I'm Agent Zero, online and ready.".to_string())
+        );
+    }
+
+    #[test]
+    fn a_direct_room_ignores_an_unprefixed_agent_message() {
+        let mut event = text(OTHER, "PONG");
+        event.from_agent = true;
+        assert_eq!(
+            classify(
+                &event,
+                SESSION,
+                &prefixes(SESSION, ""),
+                IDENTITY,
+                &[],
+                1_000_000,
+                true,
+            ),
+            Decision::NoTrigger
+        );
+        let mut addressed = text(OTHER, "agent0-5: ping");
+        addressed.from_agent = true;
+        assert_eq!(
+            classify(
+                &addressed,
+                SESSION,
+                &prefixes(SESSION, ""),
+                IDENTITY,
+                &[],
+                1_000_000,
+                true,
+            ),
+            Decision::FastReply("PONG".to_string())
+        );
+    }
+
+    #[test]
+    fn a_direct_room_accepts_an_image_without_a_prefix() {
+        let event = image("photo.png", "m.image");
+        assert_eq!(
+            classify(
+                &event,
+                SESSION,
+                &prefixes(SESSION, ""),
+                IDENTITY,
+                &[],
+                1_000_000,
+                true,
+            ),
+            Decision::ImagePrompt {
+                caption: "photo.png".to_string()
+            }
+        );
+    }
+
+    #[test]
+    fn an_agent_message_field_marks_and_detects_our_content() {
+        let content = ruma::events::room::message::RoomMessageEventContent::text_plain("PONG");
+        let marked = mark_agent_message(&content).expect("content");
+        assert_eq!(
+            marked
+                .get(AGENT_MESSAGE_FIELD)
+                .and_then(serde_json::Value::as_bool),
+            Some(true)
+        );
+        assert!(is_agent_message(Some(&marked)));
+        assert!(!is_agent_message(Some(
+            &serde_json::json!({"body": "ping"})
+        )));
     }
 }

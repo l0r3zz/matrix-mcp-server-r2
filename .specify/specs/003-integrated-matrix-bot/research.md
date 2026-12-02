@@ -43,6 +43,8 @@ Every item below is resolved. Nothing remains as NEEDS CLARIFICATION.
 
 **Alternatives considered**: Answer any message in a two-member room. That wakes the agent on traffic that was not addressed to it and can loop with another agent.
 
+**Later change**: A room with exactly two joined members accepts the other member's `m.text` or `m.image` with no prefix. A prefix in that room still strips as before. Every `m.room.message` this process sends includes `com.agentmatrix.bot: true`. A message with that field and no prefix is not a prompt. A room with any other joined count still requires a prefix.
+
 ## 5. Sync, dedup, and Agent Zero latency
 
 **Decision**: Register SDK event handlers on the existing `Client`. Keep one `sync_once` loop in `start_background_sync`. Ignore `sync_cursor.json`. Persist at most 1000 processed event ids in `processed_event_ids.json`. Drop an event whose `origin_server_ts` is older than 300000 ms. Ignore `sender == client.user_id()`. Spawn the Agent Zero HTTP call on its own task. Set the typing notice before that call and clear it when the task finishes.

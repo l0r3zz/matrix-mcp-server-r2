@@ -124,6 +124,7 @@ fn register_message_handler(client: &matrix_sdk::Client, ctx: Arc<Runtime>) {
                             body,
                             decrypt_error: None,
                             image_content,
+                            from_agent: trigger::is_agent_message(raw_value.get("content")),
                         }
                     }
                     SyncRoomMessageEvent::Redacted(ev) => OwnedIncoming {
@@ -135,6 +136,7 @@ fn register_message_handler(client: &matrix_sdk::Client, ctx: Arc<Runtime>) {
                         body: None,
                         decrypt_error: None,
                         image_content: None,
+                        from_agent: false,
                     },
                 };
                 dispatch::handle(&room, &ctx, incoming.borrowed()).await;
@@ -191,6 +193,7 @@ async fn on_encrypted(
                     body: None,
                     decrypt_error: Some(utd_reason_token(&utd_info.reason).to_string()),
                     image_content: None,
+                    from_agent: false,
                 }
             } else {
                 owned_from_raw(timeline.raw(), event_id, sender, origin_server_ts)
@@ -205,6 +208,7 @@ async fn on_encrypted(
             body: None,
             decrypt_error: Some(error.to_string()),
             image_content: None,
+            from_agent: false,
         },
     };
     dispatch::handle(&room, &ctx, incoming.borrowed()).await;
@@ -265,6 +269,7 @@ fn owned_from_raw(
         body,
         decrypt_error: None,
         image_content,
+        from_agent: trigger::is_agent_message(content.as_ref()),
     }
 }
 
@@ -306,6 +311,7 @@ struct OwnedIncoming {
     body: Option<String>,
     decrypt_error: Option<String>,
     image_content: Option<String>,
+    from_agent: bool,
 }
 
 impl OwnedIncoming {
@@ -319,6 +325,7 @@ impl OwnedIncoming {
             body: self.body.as_deref(),
             decrypt_error: self.decrypt_error.as_deref(),
             image_content: self.image_content.as_deref(),
+            from_agent: self.from_agent,
         }
     }
 }

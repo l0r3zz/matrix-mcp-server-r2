@@ -37,8 +37,8 @@ The thumbnail URL is not stored.
 |---------|------|
 | Existing text outcomes | `m.text`, unchanged, including fast replies. |
 | `DropNotText` | Not `m.text` and not `m.image`. |
-| `NoTrigger` | `m.image` whose `body` does not address the agent. |
-| `ImagePrompt { caption }` | `m.image` whose `body` matches a prefix. `caption` is the trimmed remainder and may be empty. Not a fast reply. |
+| `NoTrigger` | `m.image` whose `body` does not address the agent. A room with exactly two joined members addresses the agent with no prefix, unless `com.agentmatrix.bot` is true. |
+| `ImagePrompt { caption }` | `m.image` whose `body` matches a prefix, or the full body in a two-member room. `caption` is the trimmed remainder and may be empty. Not a fast reply. |
 
 `ImagePrompt` records the event id, same as `Dispatch`.
 

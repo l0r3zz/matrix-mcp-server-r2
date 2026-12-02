@@ -28,6 +28,7 @@ pub struct Runtime {
 /// Classify, record, and send a fast reply. Agent Zero work runs on its own task.
 pub async fn handle(room: &matrix_sdk::Room, ctx: &Arc<Runtime>, event: Incoming<'_>) {
     let prefixes = trigger::prefixes(&ctx.user_id, &ctx.display_name);
+    let direct = room.joined_members_count() == 2;
     let decision = {
         let mut state = ctx.state.lock().await;
         let decision = trigger::classify(
@@ -37,6 +38,7 @@ pub async fn handle(room: &matrix_sdk::Room, ctx: &Arc<Runtime>, event: Incoming
             &ctx.identity,
             &state.processed_event_ids,
             now_ms(),
+            direct,
         );
         if decision.record_event_id() {
             trigger::push_processed(&mut state.processed_event_ids, event.event_id);
@@ -49,7 +51,7 @@ pub async fn handle(room: &matrix_sdk::Room, ctx: &Arc<Runtime>, event: Incoming
     match decision {
         Decision::FastReply(body) => {
             let content = ruma::events::room::message::RoomMessageEventContent::text_plain(body);
-            if let Err(error) = room.send(content).await {
+            if let Err(error) = send_marked(room, content).await {
                 tracing::warn!(
                     room_id = %room.room_id(),
                     "Fast reply was not sent: {error}"
@@ -372,7 +374,7 @@ fn log_image(room_id: &str, event_id: &str, class: &'static str) {
 
 async fn send_plain(room: &matrix_sdk::Room, body: &str) {
     let content = ruma::events::room::message::RoomMessageEventContent::text_plain(body);
-    if let Err(error) = room.send(content).await {
+    if let Err(error) = send_marked(room, content).await {
         tracing::warn!(
             room_id = %room.room_id(),
             "Image prompt error was not sent: {error}"
@@ -384,13 +386,25 @@ async fn send_reply(room: &matrix_sdk::Room, reply: &str) {
     for (plain, html) in agent_zero::outbound_messages(reply) {
         let content =
             ruma::events::room::message::RoomMessageEventContent::text_html(&plain, &html);
-        if let Err(error) = room.send(content).await {
+        if let Err(error) = send_marked(room, content).await {
             tracing::warn!(
                 room_id = %room.room_id(),
                 "Agent Zero reply was not sent: {error}"
             );
             break;
         }
+    }
+}
+
+/// Send `content` with the agent marker so a direct room does not treat the reply as a new prompt.
+pub(crate) async fn send_marked(
+    room: &matrix_sdk::Room,
+    content: ruma::events::room::message::RoomMessageEventContent,
+) -> Result<(), matrix_sdk::Error> {
+    if let Some(value) = trigger::mark_agent_message(&content) {
+        room.send_raw("m.room.message", value).await.map(|_| ())
+    } else {
+        room.send(content).await.map(|_| ())
     }
 }
 

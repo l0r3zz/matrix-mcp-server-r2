@@ -18,7 +18,7 @@ This is the behavior of `src/bot/` for one image on a triggered prompt. It is no
 |-------|------|
 | Type | One `m.room.message` |
 | `msgtype` | `m.image` |
-| Body | Same prefixes as a text prompt. A body that does not match is ignored. |
+| Body | Same prefixes as a text prompt. A body that does not match is ignored. A room with exactly two joined members uses the body as the caption with no prefix, unless `com.agentmatrix.bot` is true. |
 | Sources | One image source. The thumbnail does not count. Two non-thumbnail media URLs in the same event are an error. |
 | Other msgtypes | Unchanged. No new error and no new success path. |
 | Undecryptable event | Unchanged. Log only. No new room error. |
