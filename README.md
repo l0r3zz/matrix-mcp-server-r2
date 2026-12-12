@@ -124,7 +124,9 @@ docker pull ghcr.io/l0r3zz/matrix-mcp-server-r2:0.4.0
 docker pull ghcr.io/l0r3zz/matrix-mcp-server-r2:latest
 ```
 
-Release images and the release binary are built with `--features e2ee`. E2EE stays off at runtime until `E2EE_ENABLED=true`. The `:latest` tag is updated on each tag push that matches `v*` and has no pre-release suffix. The image tag `0.4.0` matches the server version reported by `GET /health` and `matrix-mcp-server-r2 --version`.
+Release images and the release binary are built with `--features e2ee`. E2EE stays off at runtime until `E2EE_ENABLED=true`. The `:latest` tag is updated on each three-part tag push that matches `v*` and has no pre-release suffix. The image tag `0.4.0` matches the server version reported by `GET /health` and `matrix-mcp-server-r2 --version`.
+
+A four-part tag such as `v0.4.0.1` is a patch on the `0.4.0` release. `Cargo.toml` stays `0.4.0`, and `/health` still reports `0.4.0`. The workflow publishes only `ghcr.io/l0r3zz/matrix-mcp-server-r2:0.4.0.1`. It does not move `:0.4.0` or `:latest`.
 
 **Manual workflow run:** You can use **Actions → Publish Docker image → Run workflow** and select a **tag** as the ref (not only `main`) if you need to rebuild an existing release.
 
