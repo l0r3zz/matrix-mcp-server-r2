@@ -93,6 +93,17 @@ fn register_message_handler(client: &matrix_sdk::Client, ctx: Arc<Runtime>) {
         move |ev: SyncRoomMessageEvent, raw: RawEvent, room: matrix_sdk::Room| {
             let ctx = Arc::clone(&ctx);
             async move {
+                // An encrypted room also emits the decrypted message. Dispatch
+                // that once, from the encrypted handler, or one text becomes
+                // two or three sends.
+                #[cfg(feature = "e2ee")]
+                if room.encryption_state().is_encrypted() {
+                    tracing::info!(
+                        room_id = %room.room_id(),
+                        "skip plaintext handler in encrypted room"
+                    );
+                    return;
+                }
                 let raw_value: serde_json::Value =
                     serde_json::from_str(raw.get()).unwrap_or(serde_json::Value::Null);
                 let incoming = match ev {
