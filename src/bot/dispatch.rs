@@ -40,7 +40,12 @@ pub async fn handle(room: &matrix_sdk::Room, ctx: &Arc<Runtime>, event: Incoming
             now_ms(),
             direct,
         );
-        if decision.record_event_id() {
+        if decision.claim_after_reply() {
+            if !state.begin_reply(event.event_id) {
+                tracing::info!(event_id = %event.event_id, "reply already in flight");
+                return;
+            }
+        } else if decision.record_event_id() {
             trigger::push_processed(&mut state.processed_event_ids, event.event_id);
             if let Err(error) = state.save() {
                 tracing::warn!("Could not save processed event ids: {error}");
@@ -71,8 +76,9 @@ pub async fn handle(room: &matrix_sdk::Room, ctx: &Arc<Runtime>, event: Incoming
             // The text task reads the runtime after the handler returns.
             let ctx = Arc::clone(ctx);
             let sender = event.sender.to_string();
+            let event_id = event.event_id.to_string();
             tokio::spawn(async move {
-                answer_with_agent_zero(room, ctx, sender, prompt).await;
+                answer_with_agent_zero(room, ctx, sender, event_id, prompt).await;
             });
         }
         Decision::ImagePrompt { caption } => {
@@ -99,6 +105,7 @@ async fn answer_with_agent_zero(
     room: matrix_sdk::Room,
     ctx: Arc<Runtime>,
     sender: String,
+    event_id: String,
     prompt: String,
 ) {
     set_typing(&room, true).await;
@@ -118,7 +125,7 @@ async fn answer_with_agent_zero(
         image: None,
     };
     let outcome = agent_zero::ask(&turn, &context_id).await;
-    match outcome {
+    let posted = match outcome {
         Ok(success) => {
             {
                 let mut state = ctx.state.lock().await;
@@ -128,10 +135,17 @@ async fn answer_with_agent_zero(
                     }
                 }
             }
-            send_reply(&room, &success.reply).await;
+            send_reply(&room, &success.reply).await
         }
-        Err(AgentZeroError::AgentZeroAuth { .. } | AgentZeroError::AgentZeroUnavailable) => {}
-    }
+        Err(AgentZeroError::AgentZeroAuth { .. } | AgentZeroError::AgentZeroUnavailable) => {
+            tracing::warn!(
+                event_id = %event_id,
+                "Agent Zero reply was not produced; event was not claimed"
+            );
+            false
+        }
+    };
+    settle_reply(&ctx, &event_id, posted).await;
     set_typing(&room, false).await;
 }
 
@@ -268,29 +282,39 @@ async fn answer_image(
     content: String,
 ) {
     let room_id = room.room_id().to_string();
+    let posted =
+        answer_image_inner(&room, &ctx, sender, &event_id, caption, &content, &room_id).await;
+    settle_reply(&ctx, &event_id, posted).await;
+}
+
+async fn answer_image_inner(
+    room: &matrix_sdk::Room,
+    ctx: &Arc<Runtime>,
+    sender: String,
+    event_id: &str,
+    caption: String,
+    content: &str,
+    room_id: &str,
+) -> bool {
     if !ctx.accepts_images {
-        log_image(&room_id, &event_id, "refuse_capability");
-        send_plain(&room, ERR_CAPABILITY).await;
-        return;
+        log_image(room_id, event_id, "refuse_capability");
+        return send_plain(room, ERR_CAPABILITY).await;
     }
-    let Ok(value) = serde_json::from_str::<serde_json::Value>(&content) else {
-        log_image(&room_id, &event_id, "refuse_unreadable");
-        send_plain(&room, ERR_UNREADABLE).await;
-        return;
+    let Ok(value) = serde_json::from_str::<serde_json::Value>(content) else {
+        log_image(room_id, event_id, "refuse_unreadable");
+        return send_plain(room, ERR_UNREADABLE).await;
     };
     if let Err(stop) = image_stop_before_download(&value) {
-        log_image(&room_id, &event_id, stop_class(stop));
-        send_plain(&room, image_stop_text(stop)).await;
-        return;
+        log_image(room_id, event_id, stop_class(stop));
+        return send_plain(room, image_stop_text(stop)).await;
     }
     let Ok(image) = serde_json::from_value::<ruma::events::room::message::ImageMessageEventContent>(
         value.clone(),
     ) else {
-        log_image(&room_id, &event_id, "refuse_unreadable");
-        send_plain(&room, ERR_UNREADABLE).await;
-        return;
+        log_image(room_id, event_id, "refuse_unreadable");
+        return send_plain(room, ERR_UNREADABLE).await;
     };
-    set_typing(&room, true).await;
+    set_typing(room, true).await;
     let downloaded = room
         .client()
         .media()
@@ -306,58 +330,59 @@ async fn answer_image(
     let bytes = match downloaded {
         Ok(bytes) => bytes,
         Err(_) => {
-            log_image(&room_id, &event_id, "refuse_unreadable");
-            send_plain(&room, ERR_UNREADABLE).await;
-            set_typing(&room, false).await;
-            return;
+            log_image(room_id, event_id, "refuse_unreadable");
+            let posted = send_plain(room, ERR_UNREADABLE).await;
+            set_typing(room, false).await;
+            return posted;
         }
     };
     if let Err(stop) = image_stop_after_download(&value, &bytes) {
-        log_image(&room_id, &event_id, stop_class(stop));
-        send_plain(&room, image_stop_text(stop)).await;
+        log_image(room_id, event_id, stop_class(stop));
+        let posted = send_plain(room, image_stop_text(stop)).await;
         drop(bytes);
-        set_typing(&room, false).await;
-        return;
+        set_typing(room, false).await;
+        return posted;
     }
     let (state_dir, context_id) = {
         let state = ctx.state.lock().await;
-        (state.directory().to_path_buf(), state.context_id(&room_id))
+        (state.directory().to_path_buf(), state.context_id(room_id))
     };
     let turn = AgentZeroTurn {
         api_url: ctx.a0_api_url.clone(),
         state_dir,
-        room_id: room_id.clone(),
+        room_id: room_id.to_string(),
         sender,
         prompt: caption,
         identity: ctx.identity.clone(),
         user_id: ctx.user_id.clone(),
         image: Some(agent_zero::image_attachment(
-            &event_id,
+            event_id,
             declared_mimetype(&value),
             &bytes,
         )),
     };
     drop(bytes);
     let outcome = agent_zero::ask(&turn, &context_id).await;
-    match outcome {
+    let posted = match outcome {
         Ok(success) => {
-            log_image(&room_id, &event_id, "sent");
+            log_image(room_id, event_id, "sent");
             {
                 let mut state = ctx.state.lock().await;
-                if state.remember_context(&room_id, &success.context_id) {
+                if state.remember_context(room_id, &success.context_id) {
                     if let Err(error) = state.save() {
                         tracing::warn!("Could not save room context: {error}");
                     }
                 }
             }
-            send_reply(&room, &success.reply).await;
+            send_reply(room, &success.reply).await
         }
         Err(AgentZeroError::AgentZeroAuth { .. } | AgentZeroError::AgentZeroUnavailable) => {
-            log_image(&room_id, &event_id, "evaluator_failed");
-            send_plain(&room, ERR_NO_ANSWER).await;
+            log_image(room_id, event_id, "evaluator_failed");
+            send_plain(room, ERR_NO_ANSWER).await
         }
-    }
-    set_typing(&room, false).await;
+    };
+    set_typing(room, false).await;
+    posted
 }
 
 fn stop_class(stop: ImageStop) -> &'static str {
@@ -372,17 +397,20 @@ fn log_image(room_id: &str, event_id: &str, class: &'static str) {
     tracing::info!(room_id, event_id, class, "image prompt");
 }
 
-async fn send_plain(room: &matrix_sdk::Room, body: &str) {
+async fn send_plain(room: &matrix_sdk::Room, body: &str) -> bool {
     let content = ruma::events::room::message::RoomMessageEventContent::text_plain(body);
     if let Err(error) = send_marked(room, content).await {
         tracing::warn!(
             room_id = %room.room_id(),
             "Image prompt error was not sent: {error}"
         );
+        return false;
     }
+    true
 }
 
-async fn send_reply(room: &matrix_sdk::Room, reply: &str) {
+async fn send_reply(room: &matrix_sdk::Room, reply: &str) -> bool {
+    let mut posted = false;
     for (plain, html) in agent_zero::outbound_messages(reply) {
         let content =
             ruma::events::room::message::RoomMessageEventContent::text_html(&plain, &html);
@@ -393,6 +421,20 @@ async fn send_reply(room: &matrix_sdk::Room, reply: &str) {
             );
             break;
         }
+        posted = true;
+    }
+    posted
+}
+
+async fn settle_reply(ctx: &Arc<Runtime>, event_id: &str, posted: bool) {
+    let mut state = ctx.state.lock().await;
+    if posted {
+        if let Err(error) = state.finish_reply(event_id) {
+            tracing::warn!("Could not save processed event id: {error}");
+        }
+    } else {
+        state.abandon_reply(event_id);
+        tracing::warn!(event_id, "reply was not posted; event was not claimed");
     }
 }
 

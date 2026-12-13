@@ -72,6 +72,12 @@ impl Decision {
     pub fn record_event_id(&self) -> bool {
         !matches!(self, Decision::DropDuplicate)
     }
+
+    /// Agent Zero work is claimed only after the reply is posted.
+    /// A timed-out turn must not become a permanent duplicate.
+    pub fn claim_after_reply(&self) -> bool {
+        matches!(self, Decision::Dispatch(_) | Decision::ImagePrompt { .. })
+    }
 }
 
 /// Localpart of a Matrix user id, without the leading `@`.
@@ -389,6 +395,19 @@ mod tests {
             ),
             Decision::DropStale
         );
+    }
+
+    #[test]
+    fn agent_zero_work_is_claimed_after_the_reply() {
+        let dispatch = Decision::Dispatch("ping".to_string());
+        assert!(dispatch.claim_after_reply());
+        assert!(dispatch.record_event_id());
+        let image = Decision::ImagePrompt {
+            caption: String::new(),
+        };
+        assert!(image.claim_after_reply());
+        assert!(!Decision::FastReply("PONG".to_string()).claim_after_reply());
+        assert!(!Decision::DropDuplicate.claim_after_reply());
     }
 
     #[test]

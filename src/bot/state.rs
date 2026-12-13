@@ -9,7 +9,7 @@
 
 use crate::error::{AppError, Result};
 use serde::{Deserialize, Serialize};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -22,6 +22,8 @@ pub struct BotState {
     pub room_contexts: HashMap<String, String>,
     /// Event ids, newest at the end, length at most 1000.
     pub processed_event_ids: Vec<String>,
+    /// Event ids whose reply is in flight. Not written to disk.
+    inflight: HashSet<String>,
     dir: PathBuf,
 }
 
@@ -40,6 +42,7 @@ impl BotState {
         Ok(Self {
             room_contexts,
             processed_event_ids,
+            inflight: HashSet::new(),
             dir,
         })
     }
@@ -62,6 +65,29 @@ impl BotState {
         self.room_contexts
             .insert(room_id.to_string(), context_id.to_string());
         true
+    }
+
+    /// Reserve `event_id` until its reply is posted. False when it is empty, already stored, or already in flight.
+    pub fn begin_reply(&mut self, event_id: &str) -> bool {
+        if event_id.is_empty()
+            || self.processed_event_ids.iter().any(|id| id == event_id)
+            || !self.inflight.insert(event_id.to_string())
+        {
+            return false;
+        }
+        true
+    }
+
+    /// Drop the in-flight reservation without recording the id.
+    pub fn abandon_reply(&mut self, event_id: &str) {
+        self.inflight.remove(event_id);
+    }
+
+    /// Record `event_id` after a reply was posted.
+    pub fn finish_reply(&mut self, event_id: &str) -> Result<()> {
+        self.inflight.remove(event_id);
+        super::trigger::push_processed(&mut self.processed_event_ids, event_id);
+        self.save()
     }
 
     /// Write both JSON files. Does not create `sync_cursor.json`.
