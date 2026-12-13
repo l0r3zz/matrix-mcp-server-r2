@@ -282,7 +282,8 @@ async fn answer_image(
     content: String,
 ) {
     let room_id = room.room_id().to_string();
-    let posted = answer_image_inner(&room, &ctx, sender, &event_id, caption, &content, &room_id).await;
+    let posted =
+        answer_image_inner(&room, &ctx, sender, &event_id, caption, &content, &room_id).await;
     settle_reply(&ctx, &event_id, posted).await;
 }
 
