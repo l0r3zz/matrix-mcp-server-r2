@@ -85,7 +85,7 @@ pub(crate) async fn ask(
         &turn.prompt,
     );
     let client = matrix_sdk::reqwest::Client::builder()
-        .timeout(Duration::from_secs(300))
+        .timeout(Duration::from_secs(900))
         .build()
         .map_err(|_| AgentZeroError::AgentZeroUnavailable)?;
     let response = post(
