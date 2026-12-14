@@ -21,6 +21,10 @@ pub struct Runtime {
     pub trusted_senders: Vec<String>,
     /// `true` only when `MODEL_ACCEPTS_IMAGES` is the string `true`.
     pub accepts_images: bool,
+    /// Root of the Agent Zero chats tree, `<chats>/<context_id>/chat.json`.
+    pub chats_dir: std::path::PathBuf,
+    /// Rotate a room to a fresh context past this many bytes. `0` disables.
+    pub context_cap_bytes: u64,
     pub state: Mutex<BotState>,
     pub trust: Mutex<super::trusted::TrustMemory>,
 }
@@ -116,10 +120,9 @@ async fn answer_with_agent_zero(
 ) {
     set_typing(&room, true).await;
     let room_id = room.room_id().to_string();
-    let (state_dir, context_id) = {
-        let state = ctx.state.lock().await;
-        (state.directory().to_path_buf(), state.context_id(&room_id))
-    };
+    let (state_dir, choice) = resolve_context(&ctx, &room_id).await;
+    let context_id = choice.context_id;
+    let prompt = with_rotation_note(prompt, choice.rotated);
     let turn = AgentZeroTurn {
         api_url: ctx.a0_api_url.clone(),
         state_dir,
@@ -349,10 +352,9 @@ async fn answer_image_inner(
         set_typing(room, false).await;
         return posted;
     }
-    let (state_dir, context_id) = {
-        let state = ctx.state.lock().await;
-        (state.directory().to_path_buf(), state.context_id(room_id))
-    };
+    let (state_dir, choice) = resolve_context(ctx, room_id).await;
+    let context_id = choice.context_id;
+    let caption = with_rotation_note(caption, choice.rotated);
     let turn = AgentZeroTurn {
         api_url: ctx.a0_api_url.clone(),
         state_dir,
@@ -401,6 +403,91 @@ fn stop_class(stop: ImageStop) -> &'static str {
 
 fn log_image(room_id: &str, event_id: &str, class: &'static str) {
     tracing::info!(room_id, event_id, class, "image prompt");
+}
+
+/// `true` when the context file size is past the cap. A `0` cap never trips.
+fn context_over_cap(size: u64, cap: u64) -> bool {
+    cap != 0 && size > cap
+}
+
+/// One rotation decision for a room turn.
+pub(crate) struct ContextChoice {
+    pub context_id: String,
+    pub rotated: bool,
+}
+
+/// The Agent Zero context id for this room turn, rotated to a fresh context
+/// when the mapped one is over [`Runtime::context_cap_bytes`].
+///
+/// A `0` cap, a missing `chat.json`, or a stat error keeps the mapped id.
+/// The size check must never block a reply.
+async fn resolve_context(ctx: &Arc<Runtime>, room_id: &str) -> (std::path::PathBuf, ContextChoice) {
+    let state = ctx.state.lock().await;
+    let state_dir = state.directory().to_path_buf();
+    let mapped = state.context_id(room_id);
+    drop(state);
+    if mapped.is_empty() {
+        return (
+            state_dir,
+            ContextChoice {
+                context_id: mapped,
+                rotated: false,
+            },
+        );
+    }
+    let chat_path = ctx.chats_dir.join(&mapped).join("chat.json");
+    match std::fs::metadata(&chat_path) {
+        Ok(meta) => {
+            let size = meta.len();
+            if context_over_cap(size, ctx.context_cap_bytes) {
+                tracing::info!(
+                    room_id,
+                    context_id = %mapped,
+                    bytes = size,
+                    cap = ctx.context_cap_bytes,
+                    "room context over cap; rotating to a fresh context"
+                );
+                (
+                    state_dir,
+                    ContextChoice {
+                        context_id: String::new(),
+                        rotated: true,
+                    },
+                )
+            } else {
+                (
+                    state_dir,
+                    ContextChoice {
+                        context_id: mapped,
+                        rotated: false,
+                    },
+                )
+            }
+        }
+        Err(_) => {
+            tracing::debug!(room_id, context_id = %mapped, "chat.json unreadable; keeping the mapped context");
+            (
+                state_dir,
+                ContextChoice {
+                    context_id: mapped,
+                    rotated: false,
+                },
+            )
+        }
+    }
+}
+
+/// A one-line system note ahead of the prompt when the room rotated to a fresh
+/// context. The old context stays on disk for Open Brain and manual review.
+fn with_rotation_note(prompt: String, rotated: bool) -> String {
+    if !rotated {
+        return prompt;
+    }
+    format!(
+        "[System: This room's conversation context was rotated because the previous one grew too large. You are starting fresh. Earlier history is preserved in Open Brain and in the previous Agent Zero chat log. Do not claim memory of the prior conversation unless the user provides it.]
+
+{prompt}"
+    )
 }
 
 async fn send_plain(room: &matrix_sdk::Room, body: &str) -> bool {
@@ -498,6 +585,14 @@ mod tests {
 
     fn content(value: serde_json::Value) -> serde_json::Value {
         value
+    }
+
+    #[test]
+    fn context_over_cap_trips_only_past_the_boundary() {
+        assert!(context_over_cap(1_048_577, 1_048_576));
+        assert!(!context_over_cap(1_048_576, 1_048_576));
+        assert!(!context_over_cap(1_048_575, 1_048_576));
+        assert!(!context_over_cap(u64::MAX, 0));
     }
 
     #[test]

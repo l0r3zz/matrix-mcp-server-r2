@@ -114,6 +114,8 @@ async fn main() -> Result<(), AppError> {
                     amctl_api_key: config.amctl_api_key.clone(),
                     trusted_senders: config.trusted_senders.clone(),
                     accepts_images: config.accepts_images,
+                    chats_dir: config.a0_chats_dir.clone().into(),
+                    context_cap_bytes: config.context_cap_bytes,
                 },
             )
             .await

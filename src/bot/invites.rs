@@ -164,6 +164,8 @@ pub fn runtime_for(session: &super::Session) -> crate::error::Result<Arc<Runtime
         amctl_api_key: session.amctl_api_key.clone(),
         trusted_senders: session.trusted_senders.clone(),
         accepts_images: session.accepts_images,
+        chats_dir: session.chats_dir.clone(),
+        context_cap_bytes: session.context_cap_bytes,
         state: Mutex::new(state),
         trust: Mutex::new(TrustMemory::default()),
     }))
@@ -760,6 +762,8 @@ mod tests {
             amctl_api_key: None,
             trusted_senders: Vec::new(),
             accepts_images: false,
+            chats_dir: std::env::temp_dir(),
+            context_cap_bytes: 0,
         })
         .expect("runtime");
         let handle = spawn_reconciler(

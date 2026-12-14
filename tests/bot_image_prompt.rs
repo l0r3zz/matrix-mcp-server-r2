@@ -115,6 +115,8 @@ fn session(api_url: String, accepts_images: bool) -> Session {
         amctl_api_key: None,
         trusted_senders: Vec::new(),
         accepts_images,
+        chats_dir: std::env::temp_dir(),
+        context_cap_bytes: 0,
     }
 }
 

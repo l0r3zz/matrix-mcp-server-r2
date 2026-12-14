@@ -62,6 +62,10 @@ pub struct Config {
     pub trusted_senders: Vec<String>,
     /// Directory for `room_contexts.json`, `processed_event_ids.json`, and `.a0-api-key`.
     pub bot_state_dir: String,
+    /// Root of the Agent Zero chats tree, `<chats>/<context_id>/chat.json`.
+    pub a0_chats_dir: String,
+    /// Rotate a room to a fresh context past this many bytes. `0` disables.
+    pub context_cap_bytes: u64,
 }
 
 impl Config {
@@ -175,6 +179,9 @@ impl Config {
             trusted_senders: trusted_senders_from_env(),
             bot_state_dir: nonempty_env("BOT_STATE_DIR")
                 .unwrap_or_else(|| "/a0/usr/workdir/matrix-bot".to_string()),
+            a0_chats_dir: nonempty_env("A0_CHATS_DIR")
+                .unwrap_or_else(|| "/a0/usr/chats".to_string()),
+            context_cap_bytes: context_cap_bytes_from_env()?,
         })
     }
 
@@ -215,6 +222,25 @@ impl Config {
 
         Ok(())
     }
+}
+
+/// `A0_CONTEXT_CAP_MB` as bytes. Default 1. `0` disables the cap. A value
+/// that is negative, empty, or not a number is a configuration error.
+fn context_cap_bytes_from_env() -> Result<u64> {
+    let Some(raw) = nonempty_env("A0_CONTEXT_CAP_MB") else {
+        return Ok(1_048_576);
+    };
+    let mb: f64 = raw.trim().parse().map_err(|_| {
+        AppError::Config(format!(
+            "A0_CONTEXT_CAP_MB must be a number of megabytes (got {raw:?})"
+        ))
+    })?;
+    if mb < 0.0 {
+        return Err(AppError::Config(format!(
+            "A0_CONTEXT_CAP_MB must not be negative (got {raw:?})"
+        )));
+    }
+    Ok((mb * 1_048_576.0).round() as u64)
 }
 
 fn agent_identity_from_env() -> String {

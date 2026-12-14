@@ -60,6 +60,8 @@ async fn the_tool_router_lists_23_tools_including_list_invitations() {
         amctl_api_key: None,
         trusted_senders: Vec::new(),
         bot_state_dir: "/tmp/matrix-bot".to_string(),
+        a0_chats_dir: "/tmp".to_string(),
+        context_cap_bytes: 0,
     });
     let names = MatrixMcpServer::new(client, config).registered_tool_names();
     assert_eq!(names.len(), 23);

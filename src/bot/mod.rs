@@ -41,6 +41,10 @@ pub struct Session {
     pub trusted_senders: Vec<String>,
     /// `true` only when `MODEL_ACCEPTS_IMAGES` is the string `true`.
     pub accepts_images: bool,
+    /// Root of the Agent Zero chats tree, `<chats>/<context_id>/chat.json`.
+    pub chats_dir: PathBuf,
+    /// Rotate a room to a fresh context past this many bytes. `0` disables.
+    pub context_cap_bytes: u64,
 }
 
 /// Set a non-empty display name, then register handlers on the shared client.
@@ -74,6 +78,8 @@ pub async fn attach(client: &matrix_sdk::Client, session: &Session) -> Option<Ar
         amctl_api_key: session.amctl_api_key.clone(),
         trusted_senders: session.trusted_senders.clone(),
         accepts_images: session.accepts_images,
+        chats_dir: session.chats_dir.clone(),
+        context_cap_bytes: session.context_cap_bytes,
         state: tokio::sync::Mutex::new(state),
         trust: tokio::sync::Mutex::new(trusted::TrustMemory::default()),
     });
