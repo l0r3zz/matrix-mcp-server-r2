@@ -24,6 +24,8 @@ pub struct BotState {
     pub processed_event_ids: Vec<String>,
     /// Event ids whose reply is in flight. Not written to disk.
     inflight: HashSet<String>,
+    /// Primary event id to every key claimed with it. Not written to disk.
+    claimed: HashMap<String, Vec<String>>,
     dir: PathBuf,
 }
 
@@ -43,6 +45,7 @@ impl BotState {
             room_contexts,
             processed_event_ids,
             inflight: HashSet::new(),
+            claimed: HashMap::new(),
             dir,
         })
     }
@@ -69,24 +72,58 @@ impl BotState {
 
     /// Reserve `event_id` until its reply is posted. False when it is empty, already stored, or already in flight.
     pub fn begin_reply(&mut self, event_id: &str) -> bool {
-        if event_id.is_empty()
-            || self.processed_event_ids.iter().any(|id| id == event_id)
-            || !self.inflight.insert(event_id.to_string())
-        {
+        self.begin_logical_reply(event_id, &[])
+    }
+
+    /// Reserve one logical message under every id it can be seen as.
+    ///
+    /// An encrypted room can deliver the same text as `m.room.encrypted` and as
+    /// the decrypted `m.room.message`, with different event ids. `extra` carries
+    /// the shared fingerprint. False when any key is empty-set, already stored,
+    /// or already in flight.
+    pub fn begin_logical_reply(&mut self, event_id: &str, extra: &[&str]) -> bool {
+        if event_id.is_empty() {
             return false;
         }
+        let mut keys = vec![event_id.to_string()];
+        for key in extra {
+            if !key.is_empty() && !keys.iter().any(|existing| existing == key) {
+                keys.push((*key).to_string());
+            }
+        }
+        if keys.iter().any(|key| {
+            self.processed_event_ids.iter().any(|id| id == key) || self.inflight.contains(key)
+        }) {
+            return false;
+        }
+        for key in &keys {
+            self.inflight.insert(key.clone());
+        }
+        self.claimed.insert(event_id.to_string(), keys);
         true
     }
 
     /// Drop the in-flight reservation without recording the id.
     pub fn abandon_reply(&mut self, event_id: &str) {
-        self.inflight.remove(event_id);
+        for key in self
+            .claimed
+            .remove(event_id)
+            .unwrap_or_else(|| vec![event_id.to_string()])
+        {
+            self.inflight.remove(&key);
+        }
     }
 
-    /// Record `event_id` after a reply was posted.
+    /// Record `event_id` and its aliases after a reply was posted.
     pub fn finish_reply(&mut self, event_id: &str) -> Result<()> {
-        self.inflight.remove(event_id);
-        super::trigger::push_processed(&mut self.processed_event_ids, event_id);
+        let keys = self
+            .claimed
+            .remove(event_id)
+            .unwrap_or_else(|| vec![event_id.to_string()]);
+        for key in keys {
+            self.inflight.remove(&key);
+            super::trigger::push_processed(&mut self.processed_event_ids, &key);
+        }
         self.save()
     }
 
@@ -150,6 +187,17 @@ mod tests {
         assert!(!dir.join("sync_cursor.json").exists());
         let loaded = BotState::load(&dir).expect("reload");
         assert_eq!(loaded.context_id("!room:example"), "ctx-1");
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_second_observation_of_the_same_fingerprint_does_not_start_another_reply() {
+        let dir = temp_dir("fingerprint");
+        let mut state = BotState::load(&dir).expect("load");
+        assert!(state.begin_logical_reply("$enc", &["fp:sender:1:hello"]));
+        assert!(!state.begin_logical_reply("$plain", &["fp:sender:1:hello"]));
+        state.finish_reply("$enc").expect("finish");
+        assert!(!state.begin_logical_reply("$again", &["fp:sender:1:hello"]));
         let _ = fs::remove_dir_all(dir);
     }
 

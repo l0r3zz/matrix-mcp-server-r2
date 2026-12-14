@@ -41,7 +41,13 @@ pub async fn handle(room: &matrix_sdk::Room, ctx: &Arc<Runtime>, event: Incoming
             direct,
         );
         if decision.claim_after_reply() {
-            if !state.begin_reply(event.event_id) {
+            let fingerprint = message_fingerprint(&event);
+            let extras = if event.body.unwrap_or("").is_empty() {
+                Vec::new()
+            } else {
+                vec![fingerprint.as_str()]
+            };
+            if !state.begin_logical_reply(event.event_id, &extras) {
                 tracing::info!(event_id = %event.event_id, "reply already in flight");
                 return;
             }
@@ -468,6 +474,15 @@ async fn set_typing(room: &matrix_sdk::Room, typing: bool) {
             "Typing notice was not updated: {error}"
         );
     }
+}
+
+fn message_fingerprint(event: &Incoming<'_>) -> String {
+    format!(
+        "fp:{}:{}:{}",
+        event.sender,
+        event.origin_server_ts,
+        event.body.unwrap_or("")
+    )
 }
 
 fn now_ms() -> i64 {
