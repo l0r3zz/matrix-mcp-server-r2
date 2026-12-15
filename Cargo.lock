@@ -1981,6 +1981,7 @@ dependencies = [
  "dotenvy",
  "matrix-sdk",
  "matrix-sdk-base",
+ "mime",
  "pulldown-cmark",
  "regex",
  "rmcp",

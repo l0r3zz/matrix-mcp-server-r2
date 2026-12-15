@@ -133,6 +133,27 @@ pub struct SendMessageInput {
 }
 
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct SendFileInput {
+    #[schemars(description = "Matrix room ID (e.g., !roomid:domain.com)")]
+    #[serde(rename = "roomId")]
+    pub room_id: String,
+    #[schemars(description = "File name to show in the room, with extension (e.g., report.md)")]
+    #[serde(rename = "filename")]
+    pub filename: String,
+    #[schemars(
+        description = "MIME type of the file (e.g., text/plain, application/zip, image/png)"
+    )]
+    #[serde(rename = "contentType")]
+    pub content_type: String,
+    #[schemars(description = "Raw file bytes, standard base64 with padding")]
+    #[serde(rename = "base64Content")]
+    pub base64_content: String,
+    #[schemars(description = "Optional caption to post with the file")]
+    #[serde(rename = "caption", default)]
+    pub caption: Option<String>,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
 pub struct SendDirectMessageInput {
     #[schemars(description = "Target user's Matrix ID (e.g., @user:domain.com)")]
     #[serde(rename = "targetUserId")]
@@ -1198,6 +1219,96 @@ impl MatrixMcpServer {
                 .as_ref()
                 .map(|id| format!(" (reply to {})", id))
                 .unwrap_or_default(),
+            encryption_label(encrypted, None)
+        )))
+    }
+
+    #[tool(
+        description = "Send a file to a Matrix room. Uploads the file and posts a downloadable event"
+    )]
+    pub async fn send_file(
+        &self,
+        Parameters(input): Parameters<SendFileInput>,
+    ) -> Result<CallToolResult, McpError> {
+        use base64::Engine;
+
+        const MAX_FILE_BYTES: usize = 10_485_760;
+
+        let room = match self.get_room(&input.room_id) {
+            Ok(r) => r,
+            Err(e) => return Ok(e),
+        };
+        let filename = input.filename.trim();
+        if filename.is_empty() {
+            return Ok(err_text("Error: filename must not be empty"));
+        }
+        let content_type = match input.content_type.parse::<mime::Mime>() {
+            Ok(m) => m,
+            Err(_) => {
+                return Ok(err_text(format!(
+                    "Error: Invalid contentType '{}'",
+                    input.content_type
+                )))
+            }
+        };
+        let data =
+            match base64::engine::general_purpose::STANDARD.decode(input.base64_content.as_str()) {
+                Ok(d) => d,
+                Err(e) => {
+                    return Ok(err_text(format!(
+                        "Error: base64Content is not valid base64 - {}",
+                        e
+                    )))
+                }
+            };
+        if data.is_empty() {
+            return Ok(err_text("Error: base64Content decodes to zero bytes"));
+        }
+        if data.len() > MAX_FILE_BYTES {
+            return Ok(err_text(format!(
+                "Error: File is {} bytes, over the {} byte (10 MB) limit",
+                data.len(),
+                MAX_FILE_BYTES
+            )));
+        }
+        let encrypted = match self.room_is_encrypted(&room).await {
+            Ok(encrypted) => encrypted,
+            Err(error) => return Ok(error),
+        };
+        if encrypted && !self.e2ee_active() {
+            return Ok(err_text(
+                "Error: CryptoNotBootstrappedError: encrypted send requires an active E2EE bootstrap",
+            ));
+        }
+        #[cfg(feature = "e2ee")]
+        if encrypted && !self.this_device_is_cross_signed().await {
+            return Ok(err_text(
+                "Error: CryptoNotBootstrappedError: this device is not cross-signed",
+            ));
+        }
+        let config = matrix_sdk::attachment::AttachmentConfig::new().caption(
+            input
+                .caption
+                .as_deref()
+                .map(ruma::events::room::message::TextMessageEventContent::plain),
+        );
+        let resp = match room
+            .send_attachment(filename, &content_type, data, config)
+            .await
+        {
+            Ok(r) => r,
+            Err(e) => return Ok(err_text(format!("Error: Failed to send file - {}", e))),
+        };
+        Ok(single_text(format!(
+            "File sent successfully to {}
+Event ID: {}
+Filename: {}
+Content type: {}
+{}",
+            self.room_name(&room).await,
+            resp.event_id,
+            filename,
+            input.content_type,
             encryption_label(encrypted, None)
         )))
     }
