@@ -43,6 +43,8 @@ fn session(amctl_url: String, fallback: Vec<String>) -> Session {
         amctl_api_key: Some("lab-test-key".to_string()),
         trusted_senders: fallback,
         accepts_images: false,
+        chats_dir: std::env::temp_dir(),
+        context_cap_bytes: 0,
     }
 }
 
@@ -343,6 +345,8 @@ fn test_config(homeserver_url: &str) -> Arc<Config> {
         amctl_api_key: None,
         trusted_senders: Vec::new(),
         bot_state_dir: "/tmp/matrix-bot".to_string(),
+        a0_chats_dir: "/tmp".to_string(),
+        context_cap_bytes: 0,
     })
 }
 

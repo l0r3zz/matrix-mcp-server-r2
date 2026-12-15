@@ -146,6 +146,8 @@ See `.env.example` for the full list.
 | `E2EE_ENABLED` | Set to `true` to open the SQLite crypto store. The binary must be built with `--features e2ee` |
 | `BOT_ENABLED` | Set to `true` to register the Matrix bot and the invite reconciler |
 | `MODEL_ACCEPTS_IMAGES` | Set to `true` only when the Agent Zero model accepts images. Any other value refuses an image prompt |
+| `A0_CONTEXT_CAP_MB` | Rotate a room to a fresh Agent Zero context past this many megabytes. Default `1`. `0` disables the cap |
+| `A0_CHATS_DIR` | Root of the Agent Zero chats tree, `<chats>/<context_id>/chat.json`. Default `/a0/usr/chats` |
 
 ## Testing
 

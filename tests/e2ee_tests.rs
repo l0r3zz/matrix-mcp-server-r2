@@ -372,6 +372,8 @@ fn config(
         amctl_api_key: None,
         trusted_senders: Vec::new(),
         bot_state_dir: "/a0/usr/workdir/matrix-bot".to_string(),
+        a0_chats_dir: "/tmp".to_string(),
+        context_cap_bytes: 0,
     })
 }
 
