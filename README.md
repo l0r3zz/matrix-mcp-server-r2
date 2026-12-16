@@ -55,21 +55,21 @@ exposes Matrix operations as MCP tools over the Streamable HTTP transport.
   (Agent Zero) ----------------->  (CORS, trace) --> StreamableHttpService
                                                          |
                                                     ServerHandler
-                                                    (21 + 2 MCP tools, 23 total)
+                                                    (23 + 2 MCP tools, 25 total)
                                                          |
                                                     matrix-sdk Client
                                                          |
                                                     Matrix Homeserver
 ```
 
-## Tools: 21 + 2 (23 total)
+## Tools: 23 + 2 (25 total)
 
-The router registers 23 tools. Twenty-one operate on Matrix rooms, messages, members, profiles, and discovery. Two manage E2EE. The E2EE pair is not a second set of 23.
+The router registers 25 tools. Twenty-three operate on Matrix rooms, messages, files/attachments, members, profiles, and discovery. Two manage E2EE. The E2EE pair is not a second set of 25.
 
 | Category | Tools |
 |----------|-------|
 | Rooms | list_joined_rooms, get_room_info, create_room, join_room, leave_room, list_invitations |
-| Messages | get_room_messages, get_messages_by_date, send_message, send_direct_message |
+| Messages & Files | get_room_messages, get_messages_by_date, send_message, send_direct_message, send_file, download_file |
 | Members | get_room_members, invite_user, identify_active_users |
 | Profiles | get_user_profile, get_my_profile, get_all_users |
 | Admin | set_room_name, set_room_topic |
@@ -78,7 +78,7 @@ The router registers 23 tools. Twenty-one operate on Matrix rooms, messages, mem
 
 `list_invitations` lists pending invites. It does not join or decline a room. With `BOT_ENABLED` unset it still works, and it reports trust as unknown.
 
-When `BOT_ENABLED=true`, startup registers the message handler, starts the invite reconciler, then starts background sync. The reconciler joins a pending invite from a trusted sender and posts one greeting. A temporary join failure retries at most 5 times. A 403 that says the user is not invited yet is temporary while the invite remains. A ban, a missing room, an unsupported room version, and any other permanent failure stop after one attempt. The crate version in `Cargo.toml` is `0.4.0`.
+When `BOT_ENABLED=true`, startup registers the message handler, starts the invite reconciler, then starts background sync. The reconciler joins a pending invite from a trusted sender and posts one greeting. A temporary join failure retries at most 5 times. A 403 that says the user is not invited yet is temporary while the invite remains. A ban, a missing room, an unsupported room version, and any other permanent failure stop after one attempt. The crate version in `Cargo.toml` is `0.4.1`.
 
 ## Tech Stack
 
@@ -210,7 +210,7 @@ src/
     e2ee.rs            # Cross-signing bootstrap
     cache.rs           # TTL-based client cache
   mcp/
-    server.rs          # MatrixMcpServer: 21 + 2 tools (23 total)
+    server.rs          # MatrixMcpServer: 23 + 2 tools (25 total)
   bot/
     mod.rs             # Handler registration when BOT_ENABLED=true
     trigger.rs         # Prompt prefix and image decision
