@@ -537,6 +537,191 @@ async fn e2ee_tools_report_the_rebuild_stub() {
     );
 }
 
+#[tokio::test]
+async fn test_get_room_messages_enriched_with_event_id_and_attachment() {
+    let mock = MockServer::start().await;
+    mount_base_mocks(&mock, sync_response_one_room()).await;
+    Mock::given(method("GET"))
+        .and(path(
+            "/_matrix/client/v3/rooms/!testroom:localhost/messages",
+        ))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "start": "s1",
+            "end": "s2",
+            "chunk": [
+                {
+                    "type": "m.room.message",
+                    "event_id": "$file_evt_1",
+                    "sender": "@alice:localhost",
+                    "origin_server_ts": 1700000010000u64,
+                    "content": {
+                        "msgtype": "m.file",
+                        "body": "Quarterly report",
+                        "filename": "q4-report.pdf",
+                        "url": "mxc://localhost/media123",
+                        "info": {
+                            "mimetype": "application/pdf",
+                            "size": 42
+                        }
+                    }
+                },
+                {
+                    "type": "m.room.message",
+                    "event_id": "$text_evt_2",
+                    "sender": "@bob:localhost",
+                    "origin_server_ts": 1700000020000u64,
+                    "content": {
+                        "msgtype": "m.text",
+                        "body": "Thanks Alice!"
+                    }
+                }
+            ]
+        })))
+        .mount(&mock)
+        .await;
+
+    let client = create_test_client(&mock).await;
+    let server = build_server(client, &mock.uri());
+
+    let result = server
+        .get_room_messages(Parameters(GetRoomMessagesInput {
+            room_id: "!testroom:localhost".into(),
+            limit: Some(10),
+        }))
+        .await
+        .expect("get_room_messages");
+    let text = format!("{:?}", result);
+    assert!(
+        text.contains("@alice:localhost [event_id: $file_evt_1, attachment: q4-report.pdf (application/pdf, m.file)]: Quarterly report"),
+        "Expected enriched attachment line: {}",
+        text
+    );
+    assert!(
+        text.contains("@bob:localhost [event_id: $text_evt_2]: Thanks Alice!"),
+        "Expected enriched text line: {}",
+        text
+    );
+}
+
+#[tokio::test]
+async fn test_download_file_saves_to_disk_and_returns_base64() {
+    let mock = MockServer::start().await;
+    mount_base_mocks(&mock, sync_response_one_room()).await;
+    Mock::given(method("GET"))
+        .and(path(
+            "/_matrix/client/v3/rooms/!testroom:localhost/event/$file_evt_1",
+        ))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "type": "m.room.message",
+            "event_id": "$file_evt_1",
+            "room_id": "!testroom:localhost",
+            "sender": "@alice:localhost",
+            "origin_server_ts": 1700000010000u64,
+            "content": {
+                "msgtype": "m.file",
+                "body": "hello.txt",
+                "filename": "hello.txt",
+                "url": "mxc://localhost/media123",
+                "info": {
+                    "mimetype": "text/plain",
+                    "size": 12
+                }
+            }
+        })))
+        .mount(&mock)
+        .await;
+    Mock::given(method("GET"))
+        .and(path_regex::PathRegexMatcher::new(
+            r"/download/localhost/media123",
+        ))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .insert_header("content-type", "text/plain")
+                .set_body_bytes(b"hello matrix".to_vec()),
+        )
+        .mount(&mock)
+        .await;
+
+    let tmp_dir = std::env::temp_dir().join(format!("mms-dl-test-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&tmp_dir);
+    std::fs::create_dir_all(&tmp_dir).unwrap();
+    let out_file = tmp_dir.join("custom-hello.txt");
+    std::env::set_var("MATRIX_ALLOWED_WORKDIR", tmp_dir.to_str().unwrap());
+
+    let client = create_test_client(&mock).await;
+    let server = build_server(client, &mock.uri());
+
+    let result = server
+        .download_file(Parameters(DownloadFileInput {
+            room_id: "!testroom:localhost".into(),
+            event_id: "$file_evt_1".into(),
+            output_path: Some(out_file.to_string_lossy().into_owned()),
+            return_base64: Some(true),
+        }))
+        .await
+        .expect("download_file");
+    let text = format!("{:?}", result);
+    assert!(
+        text.contains("File downloaded successfully"),
+        "Unexpected result: {text}"
+    );
+    assert!(text.contains("Size bytes: 12"), "Missing size: {text}");
+    assert!(
+        text.contains("aGVsbG8gbWF0cml4"),
+        "Missing base64 content: {text}"
+    );
+    assert_eq!(std::fs::read_to_string(&out_file).unwrap(), "hello matrix");
+
+    // Also verify path traversal is rejected
+    let bad = server
+        .download_file(Parameters(DownloadFileInput {
+            room_id: "!testroom:localhost".into(),
+            event_id: "$file_evt_1".into(),
+            output_path: Some(format!("{}/../escape.txt", tmp_dir.display())),
+            return_base64: Some(false),
+        }))
+        .await
+        .expect("traversal check");
+    assert_eq!(bad.is_error, Some(true));
+    let _ = std::fs::remove_dir_all(&tmp_dir);
+}
+
+#[tokio::test]
+async fn test_join_room_v12_uses_via_servers() {
+    std::env::set_var("MATRIX_DEFAULT_VIA_SERVERS", "hub.example.org");
+    let mock = MockServer::start().await;
+    mount_base_mocks(&mock, sync_response_one_room()).await;
+    Mock::given(method("POST"))
+        .and(path(
+            "/_matrix/client/v3/join/!tA6-a-sw1In0yUieNqmz0QwzXpWC7VGfvM-sP74wP5Q",
+        ))
+        .and(wiremock::matchers::query_param(
+            "server_name",
+            "hub.example.org",
+        ))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "room_id": "!tA6-a-sw1In0yUieNqmz0QwzXpWC7VGfvM-sP74wP5Q"
+        })))
+        .mount(&mock)
+        .await;
+
+    let client = create_test_client(&mock).await;
+    let server = build_server(client, &mock.uri());
+
+    let result = server
+        .join_room(Parameters(JoinRoomInput {
+            room_id_or_alias: "!tA6-a-sw1In0yUieNqmz0QwzXpWC7VGfvM-sP74wP5Q".into(),
+            server_names: None,
+        }))
+        .await
+        .expect("join_room v12");
+    let text = format!("{:?}", result);
+    assert!(
+        text.contains("Successfully joined room"),
+        "Expected join success: {text}"
+    );
+}
+
 // Helper: wiremock path_regex matcher (not in wiremock::matchers by default)
 mod path_regex {
     use wiremock::{Match, Request};
