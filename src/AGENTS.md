@@ -1,6 +1,6 @@
 # AGENTS.md -- Matrix MCP Server R2 (Rust)
 
-Unified Rust Matrix gateway for the Agent-Matrix fleet. Exposes 21 operational Matrix MCP tools via Streamable HTTP transport (`/mcp`) that transparently support Cross-Signed E2EE by default (with automatic pre-flight `/keys/query` fallback to unencrypted rooms when an invitee lacks E2EE keys), plus 2 E2EE management tools (`bootstrap_e2ee` and `get_encryption_status`), and serves as the single Matrix client and SQLite crypto store owner per agent container (with Stage 2 `003-integrated-matrix-bot` absorbing `matrix-bot` into `src/bot/`).
+Unified Rust Matrix gateway for the Agent-Matrix fleet. Exposes 23 operational Matrix MCP tools via Streamable HTTP transport (`/mcp`) that transparently support Cross-Signed E2EE by default (including `send_file` and `download_file` for plaintext and E2EE attachments, enriched message metadata with `[event_id: $...]`, and `join_room` `serverNames` for Room v12), plus 2 E2EE management tools (`bootstrap_e2ee` and `get_encryption_status`) for 25 tools total, and serves as the single Matrix client and SQLite crypto store owner per agent container (with Stage 2 `003-integrated-matrix-bot` absorbing `matrix-bot` into `src/bot/`).
 
 ## Stack
 
@@ -58,7 +58,7 @@ src/
     secrets.rs         -- recovery-secret resolution
     cache.rs           -- TTL client cache (15-min TTL, periodic cleanup)
   mcp/
-    server.rs          -- MatrixMcpServer: #[tool_router], 23 #[tool] methods, including list_invitations
+    server.rs          -- MatrixMcpServer: #[tool_router], 25 #[tool] methods, including list_invitations, send_file, and download_file
   bot/
     mod.rs             -- Register the message handler on the shared client when BOT_ENABLED=true.
     trigger.rs         -- Prefixes from the session user id, and the decision order.
