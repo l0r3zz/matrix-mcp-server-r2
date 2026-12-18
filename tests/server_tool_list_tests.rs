@@ -18,7 +18,7 @@ fn server_info_returns_correct_metadata() {
 }
 
 #[tokio::test]
-async fn the_tool_router_lists_23_tools_including_list_invitations() {
+async fn the_tool_router_lists_25_tools_including_send_and_download_file() {
     let client = matrix_sdk::Client::builder()
         .homeserver_url("http://127.0.0.1:9")
         .build()
@@ -64,7 +64,9 @@ async fn the_tool_router_lists_23_tools_including_list_invitations() {
         context_cap_bytes: 0,
     });
     let names = MatrixMcpServer::new(client, config).registered_tool_names();
-    assert_eq!(names.len(), 23);
+    assert_eq!(names.len(), 25);
+    assert!(names.iter().any(|name| name == "send_file"));
+    assert!(names.iter().any(|name| name == "download_file"));
     assert!(names.iter().any(|name| name == "list_invitations"));
     assert!(names.iter().any(|name| name == "bootstrap_e2ee"));
     assert!(names.iter().any(|name| name == "get_encryption_status"));

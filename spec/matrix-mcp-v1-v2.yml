@@ -2,8 +2,8 @@ spec:
   name: matrix-mcp-server-r2
   version: "2.0.0"
   summary: >
-    Unified Matrix MCP gateway for the Agent-Matrix fleet. Exposes 21 operational
-    Matrix tools that transparently support Cross-Signed E2EE by default (with
+    Unified Matrix MCP gateway for the Agent-Matrix fleet. Exposes 23 operational
+    Matrix tools (including send_file and download_file) that transparently support Cross-Signed E2EE by default (with
     automatic pre-flight /keys/query fallback to unencrypted rooms when an
     invitee lacks cross-signed E2EE keys), plus 2 E2EE management/diagnostic
     tools (bootstrap_e2ee and get_encryption_status).
@@ -110,7 +110,7 @@ concepts:
 apis:
   unified:
     description: >
-      Unified 21+2 MCP tool surface. All 21 operational tools transparently handle both
+      Unified 23+2 (25 total) MCP tool surface. All 23 operational tools transparently handle both
       encrypted and unencrypted rooms. Key E2EE-enhanced and E2EE-specific tools are
       specified below.
 

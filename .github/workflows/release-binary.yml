@@ -6,7 +6,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: 'Release tag (e.g. v0.1.1)'
+        description: 'Release tag (e.g. v0.4.1)'
         required: true
 
 jobs:
@@ -17,8 +17,11 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@1.99
-      - name: Build
-        run: cargo build --release --features e2ee
+      - name: Build release binary with E2EE
+        run: |
+          cargo build --release --features e2ee
+          cp target/release/matrix-mcp-server-r2 target/release/matrix-mcp-server-r2-x86_64-unknown-linux-gnu
+          (cd target/release && sha256sum matrix-mcp-server-r2 matrix-mcp-server-r2-x86_64-unknown-linux-gnu > SHA256SUMS.txt)
       - name: Determine tag
         id: tag
         run: |
@@ -31,4 +34,7 @@ jobs:
         with:
           tag_name: ${{ steps.tag.outputs.tag }}
           prerelease: ${{ contains(steps.tag.outputs.tag, '-') }}
-          files: target/release/matrix-mcp-server-r2
+          files: |
+            target/release/matrix-mcp-server-r2
+            target/release/matrix-mcp-server-r2-x86_64-unknown-linux-gnu
+            target/release/SHA256SUMS.txt

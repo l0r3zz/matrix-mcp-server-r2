@@ -133,6 +133,27 @@ pub struct SendMessageInput {
 }
 
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct SendFileInput {
+    #[schemars(description = "Matrix room ID (e.g., !roomid:domain.com)")]
+    #[serde(rename = "roomId")]
+    pub room_id: String,
+    #[schemars(description = "File name to show in the room, with extension (e.g., report.md)")]
+    #[serde(rename = "filename")]
+    pub filename: String,
+    #[schemars(
+        description = "MIME type of the file (e.g., text/plain, application/zip, image/png)"
+    )]
+    #[serde(rename = "contentType")]
+    pub content_type: String,
+    #[schemars(description = "Raw file bytes, standard base64 with padding")]
+    #[serde(rename = "base64Content")]
+    pub base64_content: String,
+    #[schemars(description = "Optional caption to post with the file")]
+    #[serde(rename = "caption", default)]
+    pub caption: Option<String>,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
 pub struct SendDirectMessageInput {
     #[schemars(description = "Target user's Matrix ID (e.g., @user:domain.com)")]
     #[serde(rename = "targetUserId")]
@@ -166,10 +187,35 @@ pub struct CreateRoomInput {
 }
 
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct DownloadFileInput {
+    #[schemars(description = "Matrix room ID (e.g., !roomid:domain.com)")]
+    #[serde(rename = "roomId")]
+    pub room_id: String,
+    #[schemars(description = "Event ID of the file or media message (e.g., $eventid)")]
+    #[serde(rename = "eventId")]
+    pub event_id: String,
+    #[schemars(
+        description = "Optional destination file path under /a0/usr/workdir (defaults to /a0/usr/workdir/downloads/<filename>)"
+    )]
+    #[serde(rename = "outputPath", default)]
+    pub output_path: Option<String>,
+    #[schemars(
+        description = "When true, also include the raw file bytes as standard base64 in the tool result (default: false)"
+    )]
+    #[serde(rename = "returnBase64", default)]
+    pub return_base64: Option<bool>,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
 pub struct JoinRoomInput {
     #[schemars(description = "Room ID or room alias")]
     #[serde(rename = "roomIdOrAlias")]
     pub room_id_or_alias: String,
+    #[schemars(
+        description = "Optional server names (via servers) to assist in joining the room remotely (defaults to MATRIX_DEFAULT_VIA_SERVERS or trusted user domains for Room v12 IDs without a domain suffix)"
+    )]
+    #[serde(rename = "serverNames", default)]
+    pub server_names: Option<Vec<String>>,
 }
 
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
@@ -305,17 +351,23 @@ impl MatrixMcpServer {
             .unwrap_or_else(|_| "Unnamed Room".into())
     }
 
-    /// Parse timeline events into (sender, body, ts) triples.
+    /// Parse timeline events into `(sender, meta_tag, body, ts)` tuples.
     ///
     /// Plaintext `m.room.message` events and successfully decrypted events
-    /// keep their body. Unable-to-decrypt events stay in the list with an
-    /// explicit marker instead of being dropped.
+    /// keep their body and event/attachment metadata. Unable-to-decrypt events
+    /// stay in the list with an explicit marker instead of being dropped.
     fn parse_message_events(
         chunk: &[matrix_sdk::deserialized_responses::TimelineEvent],
-    ) -> Vec<(String, String, i64)> {
+    ) -> Vec<(String, String, String, i64)> {
         use matrix_sdk::deserialized_responses::TimelineEventKind;
         let mut out = Vec::new();
         for event in chunk {
+            let raw = event.kind.raw();
+            let event_id = raw.get_field::<String>("event_id").ok().flatten();
+            let base_tag = event_id
+                .as_deref()
+                .map(|id| format!(" [event_id: {id}]"))
+                .unwrap_or_default();
             if let TimelineEventKind::UnableToDecrypt { utd_info, .. } = &event.kind {
                 let sender = event_sender(event);
                 let ts = event_timestamp(event);
@@ -323,14 +375,14 @@ impl MatrixMcpServer {
                     "[Encrypted message - unable to decrypt ({})]",
                     utd_reason_token(&utd_info.reason)
                 );
-                out.push((sender, body, ts));
+                out.push((sender, base_tag, body, ts));
                 continue;
             }
-            let raw = event.kind.raw();
             let event_type = raw.get_field::<String>("type").ok().flatten();
             if event_type.as_deref() == Some("m.room.encrypted") {
                 out.push((
                     event_sender(event),
+                    base_tag,
                     "[Encrypted message - unable to decrypt (missing_key)]".to_string(),
                     event_timestamp(event),
                 ));
@@ -339,19 +391,38 @@ impl MatrixMcpServer {
             if event_type.as_deref() != Some("m.room.message") {
                 continue;
             }
-            let body = raw
-                .get_field::<serde_json::Value>("content")
-                .ok()
-                .flatten()
-                .and_then(|content| {
-                    content
-                        .get("body")
-                        .and_then(|b| b.as_str())
-                        .map(str::to_owned)
-                })
+            let content = raw.get_field::<serde_json::Value>("content").ok().flatten();
+            let body = content
+                .as_ref()
+                .and_then(|c| c.get("body").and_then(|b| b.as_str()).map(str::to_owned))
                 .unwrap_or_default();
+            let msgtype = content
+                .as_ref()
+                .and_then(|c| c.get("msgtype").and_then(|m| m.as_str()));
+            let meta_tag = match msgtype {
+                Some(mt @ ("m.file" | "m.image" | "m.audio" | "m.video")) => {
+                    let fname = content
+                        .as_ref()
+                        .and_then(|c| c.get("filename").and_then(|f| f.as_str()))
+                        .filter(|f| !f.is_empty())
+                        .unwrap_or_else(|| if body.is_empty() { "attachment" } else { &body });
+                    let mime = content
+                        .as_ref()
+                        .and_then(|c| c.get("info"))
+                        .and_then(|i| i.get("mimetype"))
+                        .and_then(|m| m.as_str())
+                        .unwrap_or("application/octet-stream");
+                    match event_id.as_deref() {
+                        Some(id) => {
+                            format!(" [event_id: {id}, attachment: {fname} ({mime}, {mt})]")
+                        }
+                        None => format!(" [attachment: {fname} ({mime}, {mt})]"),
+                    }
+                }
+                _ => base_tag,
+            };
             if !body.is_empty() {
-                out.push((event_sender(event), body, event_timestamp(event)));
+                out.push((event_sender(event), meta_tag, body, event_timestamp(event)));
             }
         }
         out
@@ -760,7 +831,7 @@ impl MatrixMcpServer {
         let texts: Vec<String> = parsed
             .iter()
             .take(limit)
-            .map(|(s, b, _)| format!("{}: {}", s, b))
+            .map(|(s, meta, b, _)| format!("{}{}: {}", s, meta, b))
             .collect();
         Ok(text_result(texts))
     }
@@ -793,8 +864,8 @@ impl MatrixMcpServer {
         let parsed = Self::parse_message_events(&messages.chunk);
         let filtered: Vec<String> = parsed
             .iter()
-            .filter(|(_, _, ts)| *ts >= start_ms && *ts <= end_ms)
-            .map(|(s, b, _)| format!("{}: {}", s, b))
+            .filter(|(_, _, _, ts)| *ts >= start_ms && *ts <= end_ms)
+            .map(|(s, meta, b, _)| format!("{}{}: {}", s, meta, b))
             .collect();
         if filtered.is_empty() {
             return Ok(single_text(format!(
@@ -829,7 +900,7 @@ impl MatrixMcpServer {
         };
         let parsed = Self::parse_message_events(&messages.chunk);
         let mut counts: HashMap<String, usize> = HashMap::new();
-        for (sender, _, _) in &parsed {
+        for (sender, _, _, _) in &parsed {
             *counts.entry(sender.clone()).or_default() += 1;
         }
         if counts.is_empty() {
@@ -1203,6 +1274,319 @@ impl MatrixMcpServer {
     }
 
     #[tool(
+        description = "Send a file to a Matrix room. Uploads the file and posts a downloadable event"
+    )]
+    pub async fn send_file(
+        &self,
+        Parameters(input): Parameters<SendFileInput>,
+    ) -> Result<CallToolResult, McpError> {
+        use base64::Engine;
+
+        const MAX_FILE_BYTES: usize = 10_485_760;
+
+        let room = match self.get_room(&input.room_id) {
+            Ok(r) => r,
+            Err(e) => return Ok(e),
+        };
+        let filename = input.filename.trim();
+        if filename.is_empty() {
+            return Ok(err_text("Error: filename must not be empty"));
+        }
+        let content_type = match input.content_type.parse::<mime::Mime>() {
+            Ok(m) => m,
+            Err(_) => {
+                return Ok(err_text(format!(
+                    "Error: Invalid contentType '{}'",
+                    input.content_type
+                )))
+            }
+        };
+        let data =
+            match base64::engine::general_purpose::STANDARD.decode(input.base64_content.as_str()) {
+                Ok(d) => d,
+                Err(e) => {
+                    return Ok(err_text(format!(
+                        "Error: base64Content is not valid base64 - {}",
+                        e
+                    )))
+                }
+            };
+        if data.is_empty() {
+            return Ok(err_text("Error: base64Content decodes to zero bytes"));
+        }
+        if data.len() > MAX_FILE_BYTES {
+            return Ok(err_text(format!(
+                "Error: File is {} bytes, over the {} byte (10 MB) limit",
+                data.len(),
+                MAX_FILE_BYTES
+            )));
+        }
+        let encrypted = match self.room_is_encrypted(&room).await {
+            Ok(encrypted) => encrypted,
+            Err(error) => return Ok(error),
+        };
+        if encrypted && !self.e2ee_active() {
+            return Ok(err_text(
+                "Error: CryptoNotBootstrappedError: encrypted send requires an active E2EE bootstrap",
+            ));
+        }
+        #[cfg(feature = "e2ee")]
+        if encrypted && !self.this_device_is_cross_signed().await {
+            return Ok(err_text(
+                "Error: CryptoNotBootstrappedError: this device is not cross-signed",
+            ));
+        }
+        let config = matrix_sdk::attachment::AttachmentConfig::new().caption(
+            input
+                .caption
+                .as_deref()
+                .map(ruma::events::room::message::TextMessageEventContent::plain),
+        );
+        let resp = match room
+            .send_attachment(filename, &content_type, data, config)
+            .await
+        {
+            Ok(r) => r,
+            Err(e) => return Ok(err_text(format!("Error: Failed to send file - {}", e))),
+        };
+        Ok(single_text(format!(
+            "File sent successfully to {}
+Event ID: {}
+Filename: {}
+Content type: {}
+{}",
+            self.room_name(&room).await,
+            resp.event_id,
+            filename,
+            input.content_type,
+            encryption_label(encrypted, None)
+        )))
+    }
+
+    #[tool(
+        description = "Download a file or media attachment from a Matrix room event to disk and optionally return base64 content"
+    )]
+    pub async fn download_file(
+        &self,
+        Parameters(input): Parameters<DownloadFileInput>,
+    ) -> Result<CallToolResult, McpError> {
+        use base64::Engine;
+        use matrix_sdk::deserialized_responses::TimelineEventKind;
+        use matrix_sdk::media::{MediaFormat, MediaRequestParameters};
+        use ruma::events::room::message::{MessageType, RoomMessageEventContent};
+        use ruma::events::room::MediaSource;
+        use std::path::{Component, Path, PathBuf};
+
+        const MAX_FILE_BYTES: usize = 10_485_760;
+
+        let room = match self.get_room(&input.room_id) {
+            Ok(r) => r,
+            Err(e) => return Ok(e),
+        };
+        let event_id = match ruma::OwnedEventId::try_from(input.event_id.as_str()) {
+            Ok(id) => id,
+            Err(e) => {
+                return Ok(err_text(format!(
+                    "Error: Invalid event ID '{}': {}",
+                    input.event_id, e
+                )))
+            }
+        };
+        let event = match room.event(&event_id, None).await {
+            Ok(ev) => ev,
+            Err(e) => {
+                return Ok(err_text(format!(
+                    "Error: Failed to fetch event {} - {}",
+                    input.event_id, e
+                )))
+            }
+        };
+        if let TimelineEventKind::UnableToDecrypt { utd_info, .. } = &event.kind {
+            return Ok(err_text(format!(
+                "Error: Event {} could not be decrypted ({})",
+                input.event_id,
+                utd_reason_token(&utd_info.reason)
+            )));
+        }
+        let raw = event.kind.raw();
+        let event_type = raw.get_field::<String>("type").ok().flatten();
+        if event_type.as_deref() == Some("m.room.encrypted") {
+            return Ok(err_text(format!(
+                "Error: Event {} could not be decrypted (missing_key)",
+                input.event_id
+            )));
+        }
+        if event_type.as_deref() != Some("m.room.message") {
+            return Ok(err_text(format!(
+                "Error: Event {} is not a room message (type: {})",
+                input.event_id,
+                event_type.as_deref().unwrap_or("unknown")
+            )));
+        }
+        let content: RoomMessageEventContent = match raw.get_field("content") {
+            Ok(Some(c)) => c,
+            Ok(None) => {
+                return Ok(err_text(format!(
+                    "Error: Event {} has no message content",
+                    input.event_id
+                )))
+            }
+            Err(e) => {
+                return Ok(err_text(format!(
+                    "Error: Failed to parse message content for {} - {}",
+                    input.event_id, e
+                )))
+            }
+        };
+        let (source, raw_filename, content_type) = match &content.msgtype {
+            MessageType::File(f) => (
+                f.source.clone(),
+                f.filename().to_string(),
+                f.info
+                    .as_ref()
+                    .and_then(|i| i.mimetype.clone())
+                    .unwrap_or_else(|| "application/octet-stream".to_string()),
+            ),
+            MessageType::Image(i) => (
+                i.source.clone(),
+                i.filename().to_string(),
+                i.info
+                    .as_ref()
+                    .and_then(|info| info.mimetype.clone())
+                    .unwrap_or_else(|| "image/octet-stream".to_string()),
+            ),
+            MessageType::Audio(a) => (
+                a.source.clone(),
+                a.filename().to_string(),
+                a.info
+                    .as_ref()
+                    .and_then(|i| i.mimetype.clone())
+                    .unwrap_or_else(|| "audio/octet-stream".to_string()),
+            ),
+            MessageType::Video(v) => (
+                v.source.clone(),
+                v.filename().to_string(),
+                v.info
+                    .as_ref()
+                    .and_then(|i| i.mimetype.clone())
+                    .unwrap_or_else(|| "video/octet-stream".to_string()),
+            ),
+            _ => {
+                return Ok(err_text(format!(
+                    "Error: Event {} does not contain a downloadable file or media attachment",
+                    input.event_id
+                )))
+            }
+        };
+        let encrypted = matches!(source, MediaSource::Encrypted(_));
+        let sanitized_name: String = Path::new(&raw_filename)
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or("attachment.bin")
+            .chars()
+            .filter(|c| !c.is_control() && *c != '/' && *c != '\\')
+            .collect();
+        let safe_filename = if sanitized_name.trim().is_empty() {
+            "attachment.bin".to_string()
+        } else {
+            sanitized_name
+        };
+
+        let allowed_root = std::env::var("MATRIX_ALLOWED_WORKDIR")
+            .unwrap_or_else(|_| "/a0/usr/workdir".to_string());
+        let default_dir = std::env::var("MATRIX_DOWNLOAD_DIR")
+            .unwrap_or_else(|_| format!("{allowed_root}/downloads"));
+        let target_path = if let Some(ref custom) = input.output_path {
+            let trimmed = custom.trim();
+            if trimmed.is_empty() {
+                return Ok(err_text("Error: outputPath must not be empty"));
+            }
+            let candidate = PathBuf::from(trimmed);
+            if candidate
+                .components()
+                .any(|c| matches!(c, Component::ParentDir))
+            {
+                return Ok(err_text(
+                    "Error: outputPath must not contain '..' path traversal segments",
+                ));
+            }
+            if !candidate.starts_with(&allowed_root) {
+                return Ok(err_text(format!(
+                    "Error: outputPath must be inside {}",
+                    allowed_root
+                )));
+            }
+            candidate
+        } else {
+            PathBuf::from(&default_dir).join(&safe_filename)
+        };
+
+        let request = MediaRequestParameters {
+            source,
+            format: MediaFormat::File,
+        };
+        let bytes = match self.client.media().get_media_content(&request, false).await {
+            Ok(b) => b,
+            Err(e) => {
+                return Ok(err_text(format!(
+                    "Error: Failed to download media for event {} - {}",
+                    input.event_id, e
+                )))
+            }
+        };
+        if bytes.len() > MAX_FILE_BYTES {
+            return Ok(err_text(format!(
+                "Error: Downloaded file is {} bytes, over the {} byte (10 MB) limit",
+                bytes.len(),
+                MAX_FILE_BYTES
+            )));
+        }
+        if let Some(parent) = target_path.parent() {
+            if let Err(e) = std::fs::create_dir_all(parent) {
+                return Ok(err_text(format!(
+                    "Error: Failed to create download directory {} - {}",
+                    parent.display(),
+                    e
+                )));
+            }
+        }
+        if let Err(e) = std::fs::write(&target_path, &bytes) {
+            return Ok(err_text(format!(
+                "Error: Failed to write file to {} - {}",
+                target_path.display(),
+                e
+            )));
+        }
+
+        let base64_suffix = if input.return_base64.unwrap_or(false) {
+            format!(
+                "
+Base64 content: {}",
+                base64::engine::general_purpose::STANDARD.encode(&bytes)
+            )
+        } else {
+            String::new()
+        };
+        Ok(single_text(format!(
+            "File downloaded successfully from {}
+Event ID: {}
+Filename: {}
+Content type: {}
+Size bytes: {}
+Saved path: {}
+{}{}",
+            self.room_name(&room).await,
+            input.event_id,
+            safe_filename,
+            content_type,
+            bytes.len(),
+            target_path.display(),
+            encryption_label(encrypted, None),
+            base64_suffix
+        )))
+    }
+
+    #[tool(
         description = "Send a direct message to a Matrix user. Creates a new DM room if one doesn't exist"
     )]
     pub async fn send_direct_message(
@@ -1378,9 +1762,57 @@ impl MatrixMcpServer {
                     )))
                 }
             };
+        let mut via_servers: Vec<ruma::OwnedServerName> = Vec::new();
+        if let Some(ref names) = input.server_names {
+            for name in names {
+                let trimmed = name.trim();
+                if trimmed.is_empty() {
+                    continue;
+                }
+                match ruma::OwnedServerName::try_from(trimmed) {
+                    Ok(srv) => via_servers.push(srv),
+                    Err(e) => {
+                        return Ok(err_text(format!(
+                            "Error: Invalid server name '{}': {}",
+                            trimmed, e
+                        )))
+                    }
+                }
+            }
+        }
+        if via_servers.is_empty()
+            && input.room_id_or_alias.starts_with('!')
+            && !input.room_id_or_alias.contains(':')
+        {
+            if let Ok(env_servers) = std::env::var("MATRIX_DEFAULT_VIA_SERVERS") {
+                for part in env_servers.split(',') {
+                    let trimmed = part.trim();
+                    if !trimmed.is_empty() {
+                        if let Ok(srv) = ruma::OwnedServerName::try_from(trimmed) {
+                            if !via_servers.contains(&srv) {
+                                via_servers.push(srv);
+                            }
+                        }
+                    }
+                }
+            }
+            if via_servers.is_empty() {
+                if let Ok(trusted_ids) = std::env::var("BOT_TRUSTED_USER_IDS") {
+                    for entry in trusted_ids.split(',') {
+                        if let Some((_, domain)) = entry.trim().split_once(':') {
+                            if let Ok(srv) = ruma::OwnedServerName::try_from(domain.trim()) {
+                                if !via_servers.contains(&srv) {
+                                    via_servers.push(srv);
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
         let resp = match self
             .client
-            .join_room_by_id_or_alias(room_or_alias.as_ref(), &[])
+            .join_room_by_id_or_alias(room_or_alias.as_ref(), &via_servers)
             .await
         {
             Ok(r) => r,

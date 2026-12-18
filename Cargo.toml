@@ -63,6 +63,7 @@ pulldown-cmark = "0.13"
 
 # Standard base64 for one image attachment. 0.22.1 is already in Cargo.lock.
 base64 = "0.22.1"
+mime = "0.3"
 
 [dev-dependencies]
 tokio-test = "0.4"
