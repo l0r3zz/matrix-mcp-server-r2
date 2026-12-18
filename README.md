@@ -1,17 +1,59 @@
-# Matrix-MCP-SVR-R2
+# Matrix-MCP-SVR-R2 (`matrix-mcp-server-r2`)
 
-> Rust implementation of the Matrix MCP Server -- a drop-in replacement for
-> [matrix-mcp-server](https://github.com/mjknowles/matrix-mcp-server) (TypeScript)
+> Production Rust Matrix MCP Server (`matrix-sdk 0.19` + `rmcp 1.4` Streamable HTTP) with **25 tools** and **strict cross-signed E2EE** (`vodozemac` + SQLite + Secret Storage SSSS). Drop-in replacement and superset of [matrix-mcp-server](https://github.com/mjknowles/matrix-mcp-server).
 
-## Latest release: 0.4.0
+## Two Operating Modes in One Binary
 
-`v0.4.0` is the current release. The `Cargo.toml` version is `0.4.0`, and the git tag is `v0.4.0`.
+1. **Standalone MCP Server Mode (`BOT_ENABLED=false`, default)** — Use with **Claude Code, Claude Desktop, Cursor, Windsurf, Zed, OpenCode, Goose**, or any MCP client supporting Streamable HTTP (`http://localhost:3000/mcp`). Exposes **25 Matrix + E2EE tools** (rooms, messages, encrypted file upload/download, invites, profiles, search) against **any standard Matrix homeserver** (Continuwuity, Conduit, Synapse, Dendrite) without requiring MAS/MSC3861 OAuth.
+2. **Agent Zero Integrated Fleet Mode (`BOT_ENABLED=true`, optional)** — Battle-tested autonomous multi-agent architecture powering the **Agent-Matrix** sovereign fleet. Shares a single `matrix-sdk::Client`, device ID, and SQLite E2EE crypto store between the proactive `/mcp` tool server and a reactive `/sync` bot that dispatches `@agent` mentions, DMs, and image attachments directly to Agent Zero.
 
-### Image attachments
+---
+
+## 10-Second Quick Start (Prebuilt Docker Image or Binary)
+
+No Rust toolchain required — pull the prebuilt E2EE image from GHCR (or download the `x86_64-unknown-linux-gnu` binary from [GitHub Releases](https://github.com/l0r3zz/matrix-mcp-server-r2/releases)):
+
+```bash
+docker run --rm -p 3000:3000 \
+  -e MATRIX_HOMESERVER_URL=https://matrix.example.com \
+  -e MATRIX_USER_ID=@your-agent:example.com \
+  -e MATRIX_ACCESS_TOKEN=syt_your_token_here \
+  -e E2EE_ENABLED=true \
+  -v $(pwd)/matrix-data:/data \
+  -e E2EE_STORE_PATH=/data/e2ee-store \
+  ghcr.io/l0r3zz/matrix-mcp-server-r2:v0.4.1
+```
+
+Connect any MCP client (Claude Code, Cursor, Windsurf, Zed, etc.) to `http://localhost:3000/mcp`:
+
+```json
+{
+  "mcpServers": {
+    "matrix": {
+      "type": "streamable-http",
+      "url": "http://localhost:3000/mcp"
+    }
+  }
+}
+```
+
+---
+
+## Latest Release: `v0.4.1`
+
+`v0.4.1` is the current release (`Cargo.toml` version `0.4.1`, git tag `v0.4.1`).
+
+### What is New in `v0.4.1`
+- **Outbound & Inbound E2EE File Transfers (`send_file` & `download_file`)**: Upload (`m.file`, `m.image`, `m.audio`, `m.video`) and download/decrypt attachments (both plaintext `mxc://` and E2EE AES-256-CTR `EncryptedFile`) directly to disk or base64.
+- **Enriched Message Metadata**: `get_room_messages` and `get_messages_by_date` include `[event_id: $..., attachment: filename (mime, msgtype)]` on returned messages.
+- **Room v12 Federation Routing**: `join_room` accepts optional `serverNames` (`via` servers) with automatic domain fallback for suffixless Room v12 IDs.
+- **Room Context Capping**: Automatically rotates a room to a fresh Agent Zero context when `<chats>/<context_id>/chat.json` exceeds `A0_CONTEXT_CAP_MB`.
+
+### Image attachments (`BOT_ENABLED=true`)
 
 When `BOT_ENABLED=true`, a triggered prompt can carry one image file from a Matrix client. The server sends that image to the backend model that evaluates the prompt. Set `MODEL_ACCEPTS_IMAGES=true` only when that Agent Zero model accepts images. If the variable is unset or has any other value, the server posts one room error and does not evaluate the prompt. Other file types stay on the existing path. One image per message is supported.
 
-### Invite retry
+### Invite retry (`BOT_ENABLED=true`)
 
 A trusted invite whose first join returns HTTP 403 because the user is not invited yet is retried while the invite remains, for at most 5 attempts. A ban, a missing room, an unsupported room version, and a 403 after the invite is gone stop after one attempt.
 
@@ -24,40 +66,38 @@ A trusted invite whose first join returns HTTP 403 because the user is not invit
 | 2 | v1 Implementation -- API parity | Done |
 | 3 | v2 Implementation -- E2EE | Done (v0.2.0; gates T014 and T016 passed on agent0-5) |
 | 4 | Integration testing & deployment | Done (v0.4.0) |
+| 5 | E2EE file upload/download (`send_file`, `download_file`) & Room v12 routing | Done (v0.4.1) |
 
 ## Upgrading
 
 | From | Guide |
 |------|--------|
+| v0.4.0 | Replace binary with `v0.4.1` and restart `run_mcp` (keeps existing Matrix device and crypto store) |
 | v0.3.0 or v0.3.1 | [`docs/upgrade-to-v0.4.0.md`](docs/upgrade-to-v0.4.0.md) |
 | v0.2.x with the separate Matrix bot still running | Agent-Matrix v0.93 integrated-bot upgrade, then [`docs/upgrade-to-v0.4.0.md`](docs/upgrade-to-v0.4.0.md) |
 | v0.1.x on Agent-Matrix v0.91 | [`docs/upgrade-to-v0.2.0.md`](docs/upgrade-to-v0.2.0.md), then the v0.93 upgrade, then the v0.4.0 guide |
 
-v0.4.0 keeps the existing Matrix device and crypto store. Restart only `run_mcp`. Leave `run_bot` stopped.
-
-## What This Is
-
-A Rust rewrite of the Matrix MCP (Model Context Protocol) server that enables
-AI agents to interact with Matrix rooms, messages, and users. The server
-exposes Matrix operations as MCP tools over the Streamable HTTP transport.
+v0.4.1 keeps the existing Matrix device and crypto store. Restart only `run_mcp`. Leave `run_bot` stopped.
 
 ## Why Rust?
 
 - **Performance**: Single binary, sub-millisecond tool dispatch
 - **Safety**: Memory safety without GC; ideal for long-running server processes
-- **E2EE**: Native access to `matrix-sdk-crypto` (Olm/Megolm) -- no FFI needed
-- **Deployment**: Static binary, no Node.js runtime, no `node_modules/`
+- **E2EE**: Native access to `matrix-sdk-crypto` (`vodozemac` Olm/Megolm) -- no FFI needed
+- **Homeserver Freedom**: Works with Continuwuity, Conduit, Synapse, and Dendrite via standard Matrix access tokens and UIAA password bootstrap
+- **Deployment**: Self-contained binary, no Node.js runtime, no `node_modules/`
 
 ## Architecture
 
 ```
   MCP Client        POST /mcp        Axum HTTP         rmcp
-  (Agent Zero) ----------------->  (CORS, trace) --> StreamableHttpService
-                                                         |
+  (Claude / Cursor -------------->  (CORS, trace) --> StreamableHttpService
+   / Agent Zero)                                           |
                                                     ServerHandler
                                                     (23 + 2 MCP tools, 25 total)
                                                          |
                                                     matrix-sdk Client
+                                                    (Shared SQLite E2EE Store)
                                                          |
                                                     Matrix Homeserver
 ```
@@ -84,53 +124,56 @@ When `BOT_ENABLED=true`, startup registers the message handler, starts the invit
 
 | Component | Choice |
 |-----------|--------|
-| Language | Rust 2021 edition |
-| MCP SDK | rmcp 1.2 (official Rust MCP SDK) |
+| Language | Rust (MSRV 1.99) |
+| MCP SDK | rmcp 1.4 (official Rust MCP SDK, Streamable HTTP) |
 | HTTP | axum + tower-http |
 | Matrix SDK | matrix-sdk 0.19. A local build leaves `e2ee` off unless you pass `--features e2ee` |
 | Serialization | serde + schemars |
 | Error Handling | thiserror |
 | Logging | tracing |
-| E2EE | matrix-sdk-crypto. Release images are built with `--features e2ee`. The store opens only when `E2EE_ENABLED=true` |
+| E2EE | matrix-sdk-crypto (`vodozemac`). Release images/binaries are built with `--features e2ee`. The store opens only when `E2EE_ENABLED=true` |
 
-## Quick Start
+## Building from Source
 
 ```bash
 # Clone and configure
 cp .env.example .env
 # Edit .env with your Matrix homeserver URL, user ID, and access token
 
-# Build and run. Release images also pass --features e2ee.
-cargo build --features e2ee
-cargo run --features e2ee
+# Build and run with E2EE support (requires Rust 1.99+)
+cargo build --release --features e2ee
+cargo run --release --features e2ee
 
 # The MCP endpoint is at http://localhost:3000/mcp
 # Health check at http://localhost:3000/health
 ```
 
-## Publishing (GHCR)
+## Prebuilt Binaries & GHCR Docker Images
 
-Official images are built by GitHub Actions and pushed to **GitHub Container Registry** when you push a **semver git tag** whose version matches [`Cargo.toml`](Cargo.toml) `version` (the same value baked into the binary as `CARGO_PKG_VERSION`).
+Official Docker images and prebuilt Linux `x86_64-unknown-linux-gnu` binaries (with `--features e2ee` compiled in) are built automatically by GitHub Actions whenever a `v*` tag is pushed:
 
-1. Commit your changes and merge to the default branch.
-2. Create an annotated tag with a `v` prefix. The current release is `0.4.0`:
-   - `git tag -a v0.4.0 -m "matrix-mcp-server-r2 0.4.0"`
-   - `git push origin v0.4.0`
-3. Open the repo on GitHub → **Actions** and confirm the **Publish Docker image** workflow succeeds.
-4. Pull the image:
+1. **Docker Image (GitHub Container Registry)**:
+   ```bash
+   docker pull ghcr.io/l0r3zz/matrix-mcp-server-r2:v0.4.1
+   docker pull ghcr.io/l0r3zz/matrix-mcp-server-r2:0.4.1
+   docker pull ghcr.io/l0r3zz/matrix-mcp-server-r2:latest
+   ```
+2. **Prebuilt Standalone Binary (GitHub Releases)**:
+   ```bash
+   curl -fLO https://github.com/l0r3zz/matrix-mcp-server-r2/releases/download/v0.4.1/matrix-mcp-server-r2-x86_64-unknown-linux-gnu
+   chmod +x matrix-mcp-server-r2-x86_64-unknown-linux-gnu
+   ./matrix-mcp-server-r2-x86_64-unknown-linux-gnu --version
+   ```
 
-```bash
-docker pull ghcr.io/l0r3zz/matrix-mcp-server-r2:0.4.0
-docker pull ghcr.io/l0r3zz/matrix-mcp-server-r2:latest
-```
+### Cutting a New Release
 
-Release images and the release binary are built with `--features e2ee`. E2EE stays off at runtime until `E2EE_ENABLED=true`. The `:latest` tag is updated on each three-part tag push that matches `v*` and has no pre-release suffix. The image tag `0.4.0` matches the server version reported by `GET /health` and `matrix-mcp-server-r2 --version`.
+1. Commit your changes and merge to the default/release branch.
+2. Create an annotated tag with a `v` prefix matching `Cargo.toml` `version` (e.g. `0.4.1`):
+   - `git tag -a v0.4.1 -m "matrix-mcp-server-r2 0.4.1"`
+   - `git push origin v0.4.1`
+3. GitHub Actions automatically runs **Publish Docker image** (pushing `:v0.4.1`, `:0.4.1`, and `:latest` to `ghcr.io/l0r3zz/matrix-mcp-server-r2`) and **Release Binary** (attaching `matrix-mcp-server-r2`, `matrix-mcp-server-r2-x86_64-unknown-linux-gnu`, and `.sha256` checksums to the GitHub Release).
 
-A four-part tag such as `v0.4.0.1` or `v0.4.0.2` is a patch on the `0.4.0` release. `Cargo.toml` stays `0.4.0`, and `/health` still reports `0.4.0`. The workflow publishes only that image tag. It does not move `:0.4.0` or `:latest`.
-
-**Manual workflow run:** You can use **Actions → Publish Docker image → Run workflow** and select a **tag** as the ref (not only `main`) if you need to rebuild an existing release.
-
-**Optional:** Create a **GitHub Release** from the same tag for release notes; it is not required for GHCR.
+A four-part tag such as `v0.4.1.1` is a patch on the `0.4.1` release: the workflow publishes only that image tag without moving `:0.4.1` or `:latest`.
 
 ## Configuration
 
@@ -144,7 +187,7 @@ See `.env.example` for the full list.
 | `MATRIX_ACCESS_TOKEN` | Matrix access token |
 | `PORT` | Server port (default: 3000) |
 | `E2EE_ENABLED` | Set to `true` to open the SQLite crypto store. The binary must be built with `--features e2ee` |
-| `BOT_ENABLED` | Set to `true` to register the Matrix bot and the invite reconciler |
+| `BOT_ENABLED` | Default `false` (standalone MCP mode). Set to `true` to enable the reactive Agent Zero Matrix bot and invite reconciler |
 | `MODEL_ACCEPTS_IMAGES` | Set to `true` only when the Agent Zero model accepts images. Any other value refuses an image prompt |
 | `A0_CONTEXT_CAP_MB` | Rotate a room to a fresh Agent Zero context past this many megabytes. Default `1`. `0` disables the cap |
 | `A0_CHATS_DIR` | Root of the Agent Zero chats tree, `<chats>/<context_id>/chat.json`. Default `/a0/usr/chats` |
@@ -153,7 +196,7 @@ See `.env.example` for the full list.
 
 ```bash
 # Run all tests (unit + integration with wiremock mock homeserver)
-cargo test
+cargo test --features e2ee
 
 # Run only integration tests
 cargo test --test integration_tests
@@ -186,7 +229,7 @@ MCP framing.
 MATRIX_HOMESERVER_URL=https://matrix.example.com \
 MATRIX_USER_ID=@bot:example.com \
 MATRIX_ACCESS_TOKEN=syt_... \
-cargo run
+cargo run --features e2ee
 
 # Terminal 2:
 npx @modelcontextprotocol/inspector
@@ -231,7 +274,7 @@ tests/
 
 ## Parent Project
 
-This server is a component of the **Agent-Matrix** sovereign agent fleet.
+This server works both as a standalone Matrix MCP server for any MCP client and as the core communication gateway of the **[Agent-Matrix](https://github.com/l0r3zz/agent-matrix)** sovereign agent fleet.
 
 ---
 
