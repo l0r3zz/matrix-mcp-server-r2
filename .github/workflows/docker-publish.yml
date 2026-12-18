@@ -1,5 +1,5 @@
 # Build and push the Docker image to GitHub Container Registry (GHCR).
-# Trigger: push a semver tag like v0.1.0 (must match version in Cargo.toml).
+# Trigger: push a semver tag like v0.4.1 (must match version in Cargo.toml).
 # A pre-release tag like v0.2.0-rc.1 publishes only its own tag, never :latest.
 name: Publish Docker image
 
@@ -65,7 +65,9 @@ jobs:
           images: ${{ steps.image.outputs.name }}
           tags: |
             type=semver,pattern={{version}}
+            type=semver,pattern=v{{version}}
             type=raw,value=${{ steps.rel.outputs.patch_tag }},enable=${{ steps.rel.outputs.is_patch == 'true' }}
+            type=raw,value=v${{ steps.rel.outputs.patch_tag }},enable=${{ steps.rel.outputs.is_patch == 'true' }}
             type=raw,value=latest,enable=${{ steps.rel.outputs.is_patch != 'true' && startsWith(github.ref, 'refs/tags/v') && !contains(github.ref, '-') }}
 
       # No GHA layer cache: stale cache has been observed restoring a Cargo 1.82 builder
