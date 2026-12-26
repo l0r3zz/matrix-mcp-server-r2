@@ -29,8 +29,8 @@ Typing is set false when the turn ends, including when the answer send fails.
 | Outcome | Mark | Room text |
 |---------|------|-----------|
 | Model answer posted | `✅` on the triggering event | The existing model reply |
-| Text turn with no posted answer | `❌` on the triggering event | No new room error |
-| Image turn that started and posted no model answer | `❌` on the triggering event | The existing 005 error, unchanged |
+| Text turn that started and posted no model answer | `❌` on the triggering event, even if `👀` was not sent | No new room error |
+| Image turn that started and posted no model answer | `❌` on the triggering event, even if `👀` was not sent | The existing 005 error, unchanged |
 | Image refusal before the turn starts | none | The existing 005 error, unchanged |
 
 The eyes mark stays. A failed reaction send or typing update does not cancel the room text.

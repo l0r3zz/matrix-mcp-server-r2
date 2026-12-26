@@ -24,6 +24,7 @@ The tests that belong to this feature:
 - Wiremock: an untriggered message sends no typing notice and no `m.reaction`.
 - Wiremock: a triggered image that the model answers gets the same `👀` and `✅` path. An image refused before download posts the existing error and sends no mark.
 - Wiremock: a second delivery of the same triggering event does not send a second `👀` or a second completion mark.
+- Wiremock: in a two-member room, an unprefixed text prompt from `@other:example.com` sends typing true and one `👀` on that event.
 - The logged lines do not contain the test token or the prompt text.
 
 Encrypted-room reactions are not required in the wiremock test. The lab checks below cover an encrypted Element room on a binary built with `--features e2ee`.

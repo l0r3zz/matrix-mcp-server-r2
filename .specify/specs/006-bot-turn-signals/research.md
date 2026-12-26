@@ -28,9 +28,9 @@
 
 ## R4. Success and failure marks
 
-**Decision**: Place `✅` only when `send_reply` posted the model answer. Otherwise, if the eyes mark was attempted for that turn, place `❌`. Leave `👀` in place. A text turn that produces no answer still posts no new room error. An image turn keeps its existing room error text.
+**Decision**: Place `✅` only when `send_reply` posted the model answer. Otherwise, if the turn started, place `❌`, even when the `👀` send failed. Leave `👀` in place when it was sent. A text turn that produces no answer still posts no new room error. An image turn keeps its existing room error text. The turn ends when the existing Agent Zero call returns, fails, or reaches its timeout.
 
-**Rationale**: FR-004 ties the check mark to the posted model answer. FR-006 ties the failure mark to a turn that received the eyes mark and then posted no model answer. A failed `send_reply` is not a posted answer.
+**Rationale**: FR-004 ties the check mark to the posted model answer. FR-006 ties the failure mark to a started turn that posted no model answer, even if the eyes send failed. A failed `send_reply` is not a posted answer. The turn ends when the existing Agent Zero call returns, fails, or reaches its timeout.
 
 **Alternatives considered**: Treating any room message, including `The model did not answer.`, as a reply that earns `✅`. The spec says the check mark means the model answer was posted.
 

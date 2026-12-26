@@ -22,7 +22,7 @@ One `m.reaction` sent by this process.
 |-----|------|
 | `👀` | Once, when the turn starts. |
 | `✅` | Once, when `answer_posted` is true. |
-| `❌` | Once, when the turn started and `answer_posted` is false. |
+| `❌` | Once, when the turn started and `answer_posted` is false, even if `👀` was not sent. |
 
 The eyes mark is not removed when a completion mark is added. The same key is not sent twice for the same `event_id` in one process.
 

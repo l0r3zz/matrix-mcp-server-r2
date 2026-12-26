@@ -21,6 +21,8 @@
 - Q: What happens when the turn ends without a model answer? → A: Typing is cleared. The eyes mark stays. A failure mark is added. The check mark is not added.
 - Q: Does a fast command get these marks? → A: No. A fast command already posts its reply at once. It does not start a model turn.
 - Q: Does this feature add a reaction tool for other clients? → A: No. The agent places these marks itself. A general reaction tool is out of scope.
+- Q: Does the no-duplicate mark rule survive a process restart? → A: No. For now the rule holds for the life of one process. A restart may mark a retried event again if that event is handled again.
+- Q: Does a started turn get a failure mark if the eyes send failed? → A: Yes. The failure mark follows a started turn that posts no model answer. It does not depend on the eyes mark being visible. The turn ends when the Agent Zero call returns, fails, or reaches its timeout.
 
 ## User Scenarios & Testing *(mandatory)*
 
@@ -58,7 +60,7 @@ The agent finishes the turn and posts its answer in the room. Typing stops. The 
 
 ### User Story 3 - See that the turn ended without an answer (Priority: P2)
 
-The agent starts a turn and then cannot post a model answer. Typing stops. The triggering message keeps the eyes mark and gains a failure mark. It does not gain a check mark. Any room error this agent already posts for that failure still appears.
+The agent starts a turn and then cannot post a model answer. Typing stops. The triggering message gains a failure mark and does not gain a check mark. If the eyes mark was sent, it stays. The failure mark is still added if the eyes send failed. Any room error this agent already posts for that failure still appears.
 
 **Why this priority**: A check mark on a failed turn would tell the sender the prompt was answered. The failure mark keeps the completion signal honest.
 
@@ -77,7 +79,7 @@ The agent starts a turn and then cannot post a model answer. Typing stops. The t
 - The message is a fast command. The agent posts the fast reply and does not add an eyes mark, a check mark, or a failure mark.
 - The image is refused before evaluation starts, and the room already receives that refusal error. The triggering message gets no eyes mark and no completion mark.
 - The message cannot be decrypted. The agent keeps the current unreadable-message behavior. It adds no mark, because it cannot know the message was a prompt.
-- The same event is delivered again. The agent does not add a second eyes mark, check mark, or failure mark for that event.
+- The same event is delivered again while this process is still running. The agent does not add a second eyes mark, check mark, or failure mark for that event. After a restart, a retried event may be marked again.
 - Two triggered prompts are in flight. Each triggering message gets its own eyes mark and its own completion mark. One turn does not mark the other message.
 - Placing a mark or updating typing fails. The agent still posts the answer or the existing room error when it has one. The turn is not dropped because a signal failed.
 - The room is encrypted, and again unencrypted. The sender sees the same marks and the same typing behavior in both rooms.
@@ -94,11 +96,11 @@ The agent starts a turn and then cannot post a model answer. Typing stops. The t
 - **FR-003**: A message that does not start an Agent Zero turn MUST NOT receive an eyes mark, a check mark, or a failure mark from this feature.
 - **FR-004**: When the agent posts the model answer for that turn, the system MUST stop the typing notice and MUST place one check mark on the same triggering message.
 - **FR-005**: The eyes mark MUST remain on the triggering message after the check mark is added.
-- **FR-006**: When a turn that received an eyes mark ends without a posted model answer, the system MUST stop the typing notice, MUST place one failure mark on that triggering message, and MUST NOT place a check mark.
+- **FR-006**: When a started Agent Zero turn ends without a posted model answer, the system MUST stop the typing notice, MUST place one failure mark on that triggering message, and MUST NOT place a check mark. The failure mark MUST still be placed if the eyes mark was not sent.
 - **FR-007**: A fast command MUST keep its current reply behavior and MUST NOT receive the eyes, check, or failure marks.
 - **FR-008**: An image prompt refused before evaluation starts MUST keep its current room error and MUST NOT receive these marks.
 - **FR-009**: A message that cannot be decrypted MUST keep the current unreadable-message behavior and MUST NOT receive these marks.
-- **FR-010**: A repeated delivery of the same triggering event MUST NOT add a second eyes mark, check mark, or failure mark for that event.
+- **FR-010**: While this process is running, a repeated delivery of the same triggering event MUST NOT add a second eyes mark, check mark, or failure mark for that event. After a restart, a retried event MAY be marked again.
 - **FR-011**: A failure to place a mark or to update typing MUST NOT prevent the agent from posting the model answer or the existing room error.
 - **FR-012**: The marks and the typing notice MUST appear for the sender in an encrypted room and in an unencrypted room.
 - **FR-013**: When `BOT_ENABLED` is false, this feature MUST post no typing notice and no mark.
@@ -122,11 +124,11 @@ The agent starts a turn and then cannot post a model answer. Typing stops. The t
 - **SC-002**: For that same prompt, after the answer is posted, typing is off and the triggering message shows one check mark. The eyes mark is still present.
 - **SC-003**: A message that does not address the agent produces no new typing notice and no mark.
 - **SC-004**: One triggered image prompt that the model answers produces the same eyes mark, stopped typing, and check mark as a text prompt.
-- **SC-005**: A triggered turn that ends with no model answer leaves typing off, shows one failure mark on the triggering message, and shows no check mark.
+- **SC-005**: A started triggered turn that ends with no model answer leaves typing off, shows one failure mark on the triggering message, and shows no check mark.
 - **SC-006**: A fast command still receives its current reply, with no eyes mark, check mark, or failure mark.
 - **SC-007**: The same triggered prompt produces the same marks in an encrypted room and in an unencrypted room.
 - **SC-008**: Across the checks above, the room signals and the logs contain no message text from other events, access tokens, or keys.
-- **SC-009**: A second delivery of the same triggering event does not add a second eyes mark or a second completion mark.
+- **SC-009**: While this process is running, a second delivery of the same triggering event does not add a second eyes mark or a second completion mark.
 
 ## Assumptions
 
@@ -136,5 +138,7 @@ The agent starts a turn and then cannot post a model answer. Typing stops. The t
 - Fast commands, invite handling, and messages that do not start a model turn stay out of scope.
 - A general reaction tool, message edit, redaction, threads, and non-image file wake-up stay out of scope. Those are separate roadmap items.
 - The agent does not remove the eyes mark when it adds the check mark or the failure mark.
+- A started turn ends when the existing Agent Zero call returns, fails, or reaches its client timeout. This feature does not add a separate mark timeout.
+- The no-duplicate mark rule is per process for now. Mark memory is not written to disk.
 - The lab target remains `@agent0-N`, with `@agent0-5` as the concrete lab target.
 - This feature does not change the reported server version by itself. The version number stays unchanged until a release is frozen.
