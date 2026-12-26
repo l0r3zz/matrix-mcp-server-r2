@@ -6,7 +6,7 @@
 
 **Created**: 2026-12-25
 
-**Status**: Draft
+**Status**: Approved
 
 **Depends On**: `.specify/specs/003-integrated-matrix-bot/spec.md` (triggered prompts are evaluated only when `BOT_ENABLED=true`) and `.specify/specs/005-image-prompt/spec.md` (a triggered image is one prompt)
 
