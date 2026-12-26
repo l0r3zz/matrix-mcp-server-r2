@@ -64,7 +64,7 @@ The agent starts a turn and then cannot post a model answer. Typing stops. The t
 
 **Why this priority**: A check mark on a failed turn would tell the sender the prompt was answered. The failure mark keeps the completion signal honest.
 
-**Independent Test**: Cause one triggered text turn to end with no model answer, and one triggered image turn that already posts a room error after evaluation started. Each triggering message shows eyes and the failure mark, and no check mark. Typing is off.
+**Independent Test**: Cause one triggered text turn to end with no model answer, and one triggered image turn that already posts a room error after evaluation started. Each triggering message shows the failure mark and no check mark. Typing is off. The eyes mark is present when the eyes send succeeded.
 
 **Acceptance Scenarios**:
 
@@ -133,7 +133,7 @@ The agent starts a turn and then cannot post a model answer. Typing stops. The t
 ## Assumptions
 
 - The typing notice for an Agent Zero turn already exists, including the clear at the end of the turn. This feature does not replace that notice. It adds the reaction marks and requires the existing notice to stay in place for the same turns.
-- The eyes mark is the single character eyes symbol. The check mark is the single character check symbol. The failure mark is the single character cross symbol. A different symbol is an edit to this spec, not a new feature.
+- The eyes mark is `👀`. The check mark is `✅`. The failure mark is `❌`. A different symbol is an edit to this spec, not a new feature.
 - The failure mark is included even though the short request named only the eyes mark and the check mark. Without it, a failed turn would keep the eyes mark and never show that the turn ended.
 - Fast commands, invite handling, and messages that do not start a model turn stay out of scope.
 - A general reaction tool, message edit, redaction, threads, and non-image file wake-up stay out of scope. Those are separate roadmap items.

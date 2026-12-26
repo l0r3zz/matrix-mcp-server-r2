@@ -27,7 +27,7 @@ Data-model constraints to keep verbatim:
 
 - `👀` Once, when the turn starts.
 - `✅` Once, when `answer_posted` is true.
-- `❌` Once, when the turn started and `answer_posted` is false.
+- `❌` Once, when the turn started and `answer_posted` is false, even if `👀` was not sent.
 - The eyes mark is not removed when a completion mark is added. The same key is not sent twice for the same `event_id` in one process.
 - MarkMemory is an in-memory set of `(event_id, key)` pairs already sent. It is not written to disk. It is not consulted for typing.
 
@@ -101,9 +101,9 @@ Data-model constraints to keep verbatim:
 
 ## Phase 5: User Story 3 - See that the turn ended without an answer (Priority: P2)
 
-**Goal**: A started turn that posts no model answer clears typing, keeps `👀`, adds `❌`, and does not add `✅` (FR-006, SC-005). Existing room error text stays unchanged (FR-016).
+**Goal**: A started turn that posts no model answer clears typing, adds `❌`, and does not add `✅` (FR-006, SC-005). `👀` stays when the `👀` send succeeded. Existing room error text stays unchanged (FR-016).
 
-**Independent Test**: Cause one triggered text turn to end with no model answer, and one triggered image turn that already posts a room error after evaluation started. Each triggering message shows `👀` and `❌`, and no `✅`. Typing is off.
+**Independent Test**: Cause one triggered text turn to end with no model answer, and one triggered image turn that already posts a room error after evaluation started. Each triggering message shows `❌` and no `✅`. Typing is off. `👀` is present when the `👀` send succeeded.
 
 ### Tests for User Story 3
 
@@ -117,7 +117,7 @@ Data-model constraints to keep verbatim:
 ### Implementation for User Story 3
 
 - [ ] T017 [US3] In `src/bot/dispatch.rs`, when a started turn ends with `answer_posted` false, send one `❌` on the triggering `event_id` unless MarkMemory already has that pair. Do this even if the `👀` send failed. Do not send `✅`. Do not change the existing room error text. The turn ends when the existing Agent Zero call returns, fails, or reaches its timeout.
-- [ ] T018 [US3] In `src/bot/dispatch.rs`, a failed reaction send still posts the model answer or the existing room error when the turn has one.
+- [ ] T018 [US3] In `src/bot/dispatch.rs`, a failed reaction send still posts the model answer or the existing room error when the turn has one. A failed typing update keeps the current log-and-continue path and does not drop the turn.
 
 **Checkpoint**: US3 tests pass. A failed started turn shows `❌` and no `✅`.
 
