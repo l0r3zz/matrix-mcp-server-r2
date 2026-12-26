@@ -21,7 +21,7 @@ docker run --rm -p 3000:3000 \
   -e E2EE_ENABLED=true \
   -v $(pwd)/matrix-data:/data \
   -e E2EE_STORE_PATH=/data/e2ee-store \
-  ghcr.io/l0r3zz/matrix-mcp-server-r2:v0.4.1
+  ghcr.io/l0r3zz/matrix-mcp-server-r2:v0.5.0
 ```
 
 Connect any MCP client (Claude Code, Cursor, Windsurf, Zed, etc.) to `http://localhost:3000/mcp`:
@@ -39,9 +39,13 @@ Connect any MCP client (Claude Code, Cursor, Windsurf, Zed, etc.) to `http://loc
 
 ---
 
-## Latest Release: `v0.4.1`
+## Latest Release: `v0.5.0`
 
-`v0.4.1` is the current release (`Cargo.toml` version `0.4.1`, git tag `v0.4.1`).
+`v0.5.0` is the current release (`Cargo.toml` version `0.5.0`, git tag `v0.5.0`).
+
+### What is New in `v0.5.0`
+- **Bot turn signals (`BOT_ENABLED=true`)**: A triggered Agent Zero turn keeps the existing typing notice and places one `👀` on the triggering message. A posted model answer places one `✅` and leaves `👀` in place. A started turn that posts no model answer places one `❌`. Fast commands, untriggered messages, and image refusals before evaluation get no mark.
+- The MCP tool surface stays 25 tools. `spec/matrix-mcp-v1-v2.yml` is unchanged.
 
 ### What is New in `v0.4.1`
 - **Outbound & Inbound E2EE File Transfers (`send_file` & `download_file`)**: Upload (`m.file`, `m.image`, `m.audio`, `m.video`) and download/decrypt attachments (both plaintext `mxc://` and E2EE AES-256-CTR `EncryptedFile`) directly to disk or base64.
@@ -67,17 +71,19 @@ A trusted invite whose first join returns HTTP 403 because the user is not invit
 | 3 | v2 Implementation -- E2EE | Done (v0.2.0; gates T014 and T016 passed on agent0-5) |
 | 4 | Integration testing & deployment | Done (v0.4.0) |
 | 5 | E2EE file upload/download (`send_file`, `download_file`) & Room v12 routing | Done (v0.4.1) |
+| 6 | Bot turn signals (`👀`, `✅`, `❌`) on a triggered Agent Zero turn | Done (v0.5.0) |
 
 ## Upgrading
 
 | From | Guide |
 |------|--------|
-| v0.4.0 | Replace binary with `v0.4.1` and restart `run_mcp` (keeps existing Matrix device and crypto store) |
+| v0.4.1 | [`docs/upgrade-to-v0.5.0.md`](docs/upgrade-to-v0.5.0.md) |
+| v0.4.0 | Replace binary with `v0.4.1` and restart `run_mcp`, then follow the v0.5.0 guide |
 | v0.3.0 or v0.3.1 | [`docs/upgrade-to-v0.4.0.md`](docs/upgrade-to-v0.4.0.md) |
 | v0.2.x with the separate Matrix bot still running | Agent-Matrix v0.93 integrated-bot upgrade, then [`docs/upgrade-to-v0.4.0.md`](docs/upgrade-to-v0.4.0.md) |
 | v0.1.x on Agent-Matrix v0.91 | [`docs/upgrade-to-v0.2.0.md`](docs/upgrade-to-v0.2.0.md), then the v0.93 upgrade, then the v0.4.0 guide |
 
-v0.4.1 keeps the existing Matrix device and crypto store. Restart only `run_mcp`. Leave `run_bot` stopped.
+v0.5.0 keeps the existing Matrix device and crypto store. Restart only `run_mcp`. Leave `run_bot` stopped.
 
 ## Why Rust?
 
@@ -118,7 +124,7 @@ The router registers 25 tools. Twenty-three operate on Matrix rooms, messages, f
 
 `list_invitations` lists pending invites. It does not join or decline a room. With `BOT_ENABLED` unset it still works, and it reports trust as unknown.
 
-When `BOT_ENABLED=true`, startup registers the message handler, starts the invite reconciler, then starts background sync. The reconciler joins a pending invite from a trusted sender and posts one greeting. A temporary join failure retries at most 5 times. A 403 that says the user is not invited yet is temporary while the invite remains. A ban, a missing room, an unsupported room version, and any other permanent failure stop after one attempt. The crate version in `Cargo.toml` is `0.4.1`.
+When `BOT_ENABLED=true`, startup registers the message handler, starts the invite reconciler, then starts background sync. The reconciler joins a pending invite from a trusted sender and posts one greeting. A temporary join failure retries at most 5 times. A 403 that says the user is not invited yet is temporary while the invite remains. A ban, a missing room, an unsupported room version, and any other permanent failure stop after one attempt. The crate version in `Cargo.toml` is `0.5.0`.
 
 ## Tech Stack
 
@@ -154,13 +160,13 @@ Official Docker images and prebuilt Linux `x86_64-unknown-linux-gnu` binaries (w
 
 1. **Docker Image (GitHub Container Registry)**:
    ```bash
-   docker pull ghcr.io/l0r3zz/matrix-mcp-server-r2:v0.4.1
-   docker pull ghcr.io/l0r3zz/matrix-mcp-server-r2:0.4.1
+   docker pull ghcr.io/l0r3zz/matrix-mcp-server-r2:v0.5.0
+   docker pull ghcr.io/l0r3zz/matrix-mcp-server-r2:0.5.0
    docker pull ghcr.io/l0r3zz/matrix-mcp-server-r2:latest
    ```
 2. **Prebuilt Standalone Binary (GitHub Releases)**:
    ```bash
-   curl -fLO https://github.com/l0r3zz/matrix-mcp-server-r2/releases/download/v0.4.1/matrix-mcp-server-r2-x86_64-unknown-linux-gnu
+   curl -fLO https://github.com/l0r3zz/matrix-mcp-server-r2/releases/download/v0.5.0/matrix-mcp-server-r2-x86_64-unknown-linux-gnu
    chmod +x matrix-mcp-server-r2-x86_64-unknown-linux-gnu
    ./matrix-mcp-server-r2-x86_64-unknown-linux-gnu --version
    ```
@@ -168,10 +174,10 @@ Official Docker images and prebuilt Linux `x86_64-unknown-linux-gnu` binaries (w
 ### Cutting a New Release
 
 1. Commit your changes and merge to the default/release branch.
-2. Create an annotated tag with a `v` prefix matching `Cargo.toml` `version` (e.g. `0.4.1`):
-   - `git tag -a v0.4.1 -m "matrix-mcp-server-r2 0.4.1"`
-   - `git push origin v0.4.1`
-3. GitHub Actions automatically runs **Publish Docker image** (pushing `:v0.4.1`, `:0.4.1`, and `:latest` to `ghcr.io/l0r3zz/matrix-mcp-server-r2`) and **Release Binary** (attaching `matrix-mcp-server-r2`, `matrix-mcp-server-r2-x86_64-unknown-linux-gnu`, and `.sha256` checksums to the GitHub Release).
+2. Create an annotated tag with a `v` prefix matching `Cargo.toml` `version` (e.g. `0.5.0`):
+   - `git tag -a v0.5.0 -m "matrix-mcp-server-r2 0.5.0"`
+   - `git push origin v0.5.0`
+3. GitHub Actions automatically runs **Publish Docker image** (pushing `:v0.5.0`, `:0.5.0`, and `:latest` to `ghcr.io/l0r3zz/matrix-mcp-server-r2`) and **Release Binary** (attaching `matrix-mcp-server-r2`, `matrix-mcp-server-r2-x86_64-unknown-linux-gnu`, and `.sha256` checksums to the GitHub Release).
 
 A four-part tag such as `v0.4.1.1` is a patch on the `0.4.1` release: the workflow publishes only that image tag without moving `:0.4.1` or `:latest`.
 
