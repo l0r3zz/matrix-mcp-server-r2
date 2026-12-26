@@ -62,15 +62,15 @@ src/
   bot/
     mod.rs             -- Register the message handler on the shared client when BOT_ENABLED=true.
     trigger.rs         -- Prefixes from the session user id, and the decision order.
-    dispatch.rs        -- Fast replies and one Agent Zero reply via room.send.
+    dispatch.rs        -- Fast replies and one Agent Zero reply via room.send. A started turn keeps the typing notice and places one `👀` on the triggering event. A posted model answer places one `✅` and leaves `👀` in place. A started turn that posts no model answer places one `❌`.
     agent_zero.rs      -- POST /api/api_message, key re-read on HTTP 401, one fresh-context retry on an exact `404 Context not found`, HTML chunks.
     trusted.rs         -- GET trusted-senders. The reconciler uses this set.
     invites.rs         -- 004 reconciler. After attach, joins trusted pending invites. Replaces the 003 invite event handler.
-    state.rs           -- room_contexts.json and processed_event_ids.json. No sync cursor.
+    state.rs           -- room_contexts.json and processed_event_ids.json. In-memory mark set of `(event_id, key)` pairs. No sync cursor.
 tests/
   config_tests.rs, cache_tests.rs, integration_tests.rs, health_tests.rs,
   server_tool_list_tests.rs, e2ee_tests.rs (`e2ee` feature), bot_invites.rs,
-  bot_image_prompt.rs
+  bot_image_prompt.rs, bot_turn_signals.rs
 spec/
   matrix-mcp-v1-v2.yml              -- v1/v2 API spec
   E2EE-Prep-Checklist-for-Rust-MCP-Server.md

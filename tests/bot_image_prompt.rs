@@ -146,6 +146,10 @@ fn joined_sync(event: Value) -> Value {
         "rooms": {
             "join": {
                 ROOM: {
+                    "summary": {
+                        "m.joined_member_count": 2,
+                        "m.invited_member_count": 0
+                    },
                     "state": {
                         "events": [
                             {
@@ -224,6 +228,11 @@ async fn mount_homeserver(mock: &MockServer, sync_body: Value) {
         .mount(mock)
         .await;
     Mock::given(method("PUT"))
+        .and(PathRegex::new(r"/send/m\.reaction/"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({"event_id": "$react"})))
+        .mount(mock)
+        .await;
+    Mock::given(method("PUT"))
         .and(PathRegex::new(r"/typing/"))
         .respond_with(ResponseTemplate::new(200).set_body_json(json!({})))
         .mount(mock)
@@ -290,6 +299,14 @@ fn is_send(request: &Request) -> bool {
     request.method.as_str() == "PUT" && request.url.path().contains("/send/m.room.message/")
 }
 
+fn is_reaction(request: &Request) -> bool {
+    request.method.as_str() == "PUT" && request.url.path().contains("/send/m.reaction/")
+}
+
+fn is_typing(request: &Request) -> bool {
+    request.method.as_str() == "PUT" && request.url.path().contains("/typing/")
+}
+
 fn is_download(request: &Request) -> bool {
     request.method.as_str() == "GET" && request.url.path().contains("/download/")
 }
@@ -304,6 +321,69 @@ fn send_bodies(found: &[Request]) -> Vec<Value> {
         .filter(|request| is_send(request))
         .filter_map(|request| serde_json::from_slice(&request.body).ok())
         .collect()
+}
+
+fn reaction_bodies(found: &[Request]) -> Vec<Value> {
+    found
+        .iter()
+        .filter(|request| is_reaction(request))
+        .filter_map(|request| serde_json::from_slice(&request.body).ok())
+        .collect()
+}
+
+fn typing_true(found: &[Request]) -> bool {
+    found
+        .iter()
+        .filter(|request| is_typing(request))
+        .any(|request| {
+            serde_json::from_slice::<Value>(&request.body)
+                .ok()
+                .is_some_and(|body| body["typing"] == true)
+        })
+}
+
+fn typing_false(found: &[Request]) -> bool {
+    found
+        .iter()
+        .filter(|request| is_typing(request))
+        .any(|request| {
+            serde_json::from_slice::<Value>(&request.body)
+                .ok()
+                .is_some_and(|body| body["typing"] == false)
+        })
+}
+
+fn check_on(found: &[Request], event_id: &str) -> usize {
+    reaction_bodies(found)
+        .iter()
+        .filter(|body| {
+            body["m.relates_to"]["rel_type"] == "m.annotation"
+                && body["m.relates_to"]["event_id"] == event_id
+                && body["m.relates_to"]["key"] == "✅"
+        })
+        .count()
+}
+
+fn fail_on(found: &[Request], event_id: &str) -> usize {
+    reaction_bodies(found)
+        .iter()
+        .filter(|body| {
+            body["m.relates_to"]["rel_type"] == "m.annotation"
+                && body["m.relates_to"]["event_id"] == event_id
+                && body["m.relates_to"]["key"] == "❌"
+        })
+        .count()
+}
+
+fn eyes_on(found: &[Request], event_id: &str) -> usize {
+    reaction_bodies(found)
+        .iter()
+        .filter(|body| {
+            body["m.relates_to"]["rel_type"] == "m.annotation"
+                && body["m.relates_to"]["event_id"] == event_id
+                && body["m.relates_to"]["key"] == "👀"
+        })
+        .count()
 }
 
 async fn wait_until(mock: &MockServer, ready: impl Fn(&[Request]) -> bool) {
@@ -361,6 +441,9 @@ async fn an_unset_flag_posts_the_capability_error_and_does_not_call_the_evaluato
             .count(),
         0
     );
+    let found = requests(&homeserver).await;
+    assert!(reaction_bodies(&found).is_empty());
+    assert!(!typing_true(&found));
     let logged = logs();
     assert!(!logged.contains(TOKEN));
     assert!(!logged.contains("secret-caption"));
@@ -548,6 +631,9 @@ async fn a_declared_oversize_image_is_not_downloaded() {
     assert!(send_bodies(&requests(&homeserver).await)
         .iter()
         .any(|body| { body["body"] == "The image is too large. The prompt was not evaluated." }));
+    let found = requests(&homeserver).await;
+    assert!(reaction_bodies(&found).is_empty());
+    assert!(!typing_true(&found));
 }
 
 #[tokio::test]
@@ -584,6 +670,9 @@ async fn two_media_urls_and_a_failed_download_do_not_call_the_evaluator() {
         .any(|body| {
             body["body"] == "Only one image is supported. The prompt was not evaluated."
         }));
+    let found = requests(&homeserver).await;
+    assert!(reaction_bodies(&found).is_empty());
+    assert!(!typing_true(&found));
 
     let homeserver = MockServer::start().await;
     let evaluator = MockServer::start().await;
@@ -609,4 +698,244 @@ async fn two_media_urls_and_a_failed_download_do_not_call_the_evaluator() {
         .any(|body| {
             body["body"] == "The image could not be read. The prompt was not evaluated."
         }));
+}
+
+#[tokio::test]
+#[serial]
+async fn a_ready_image_marks_eyes_before_the_model_answers() {
+    init_logs();
+    let homeserver = MockServer::start().await;
+    let evaluator = MockServer::start().await;
+    mount_homeserver(&homeserver, joined_sync(image_event(one_image(9)))).await;
+    mount_media(&homeserver, 200, b"png-bytes").await;
+    Mock::given(method("POST"))
+        .and(path("/api/api_message"))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .set_delay(Duration::from_millis(400))
+                .set_body_json(json!({
+                    "response": "a red door",
+                    "context_id": "c1"
+                })),
+        )
+        .mount(&evaluator)
+        .await;
+    let client = client_for(&homeserver).await;
+    sync_attached(
+        &client,
+        &session(format!("{}/api/api_message", evaluator.uri()), true),
+    )
+    .await;
+    wait_until(&homeserver, |found| eyes_on(found, "$img1") == 1).await;
+
+    let found = requests(&homeserver).await;
+    assert!(typing_true(&found));
+    assert_eq!(eyes_on(&found, "$img1"), 1);
+    assert!(
+        send_bodies(&found)
+            .iter()
+            .all(|body| body["body"] != "a red door"),
+        "answer arrived before the eyes mark check"
+    );
+    let logged = logs();
+    assert!(!logged.contains(TOKEN));
+    assert!(!logged.contains("secret-caption"));
+}
+
+#[cfg(feature = "e2ee")]
+#[tokio::test]
+#[serial]
+async fn an_undecryptable_event_keeps_the_log_only_path_and_sends_no_reaction() {
+    init_logs();
+    let homeserver = MockServer::start().await;
+    let evaluator = MockServer::start().await;
+    let encrypted = json!({
+        "type": "m.room.encrypted",
+        "event_id": "$enc1",
+        "sender": OTHER,
+        "origin_server_ts": now_ms(),
+        "content": {
+            "algorithm": "m.megolm.v1.aes-sha2",
+            "ciphertext": "AwgAEiBQs2LgBD2CcB+RLH2bsgp9VadFUJhBXOtCmcJuttBDOeDNjL21d9z0AcVSfQFAh9huh4or7sWuNrHcvu9/sMbweTgc0UtdA5xFLheubHouXy4aewze+ShndWAaTbjWJMLsPSQDUMQHBA",
+            "sender_key": "Nn0L2hkcCMFKqynTjyGsJbth7QrVmX3lbrksMkrGOAw",
+            "session_id": "ZFD6+OmV7fVCsJ7Gap8UnORH8EnmiAkes8FAvQuCw/I",
+            "device_id": "ALICEDEVICE"
+        }
+    });
+    mount_homeserver(&homeserver, joined_sync(encrypted)).await;
+    Mock::given(method("POST"))
+        .and(PathRegex::new(r"/keys/(upload|query|claim)"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "one_time_key_counts": {},
+            "device_keys": {},
+            "failures": {}
+        })))
+        .mount(&homeserver)
+        .await;
+    Mock::given(method("PUT"))
+        .and(PathRegex::new(r"/sendToDevice/"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({})))
+        .mount(&homeserver)
+        .await;
+    let store = state_dir();
+    let client = Client::builder()
+        .homeserver_url(homeserver.uri())
+        .request_config(matrix_sdk::config::RequestConfig::new().disable_retry())
+        .sqlite_store(&store, None)
+        .build()
+        .await
+        .expect("sqlite client");
+    client
+        .matrix_auth()
+        .restore_session(
+            MatrixSession {
+                meta: SessionMeta {
+                    user_id: OwnedUserId::try_from(SESSION_USER).expect("user"),
+                    device_id: OwnedDeviceId::from("DEVICE"),
+                },
+                tokens: SessionTokens {
+                    access_token: TOKEN.to_string(),
+                    refresh_token: None,
+                },
+            },
+            RoomLoadSettings::default(),
+        )
+        .await
+        .expect("session");
+    sync_attached(
+        &client,
+        &session(format!("{}/api/api_message", evaluator.uri()), true),
+    )
+    .await;
+    tokio::time::sleep(Duration::from_millis(200)).await;
+
+    let found = requests(&homeserver).await;
+    assert!(reaction_bodies(&found).is_empty());
+    assert!(!typing_true(&found));
+    assert_eq!(
+        requests(&evaluator)
+            .await
+            .iter()
+            .filter(|request| is_evaluator(request))
+            .count(),
+        0
+    );
+    let logged = logs();
+    assert!(
+        logged.contains("unable to decrypt"),
+        "undecryptable log missing: {logged}"
+    );
+    assert!(!logged.contains(TOKEN));
+    let _ = std::fs::remove_dir_all(store);
+}
+
+#[tokio::test]
+#[serial]
+async fn a_ready_image_answer_marks_eyes_then_check_and_stops_typing() {
+    init_logs();
+    let homeserver = MockServer::start().await;
+    let evaluator = MockServer::start().await;
+    mount_homeserver(&homeserver, joined_sync(image_event(one_image(9)))).await;
+    mount_media(&homeserver, 200, b"png-bytes").await;
+    Mock::given(method("POST"))
+        .and(path("/api/api_message"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "response": "a red door",
+            "context_id": "c1"
+        })))
+        .mount(&evaluator)
+        .await;
+    let client = client_for(&homeserver).await;
+    sync_attached(
+        &client,
+        &session(format!("{}/api/api_message", evaluator.uri()), true),
+    )
+    .await;
+    wait_until(&homeserver, |found| {
+        send_bodies(found)
+            .iter()
+            .any(|body| body["body"] == "a red door")
+            && check_on(found, "$img1") == 1
+            && typing_false(found)
+    })
+    .await;
+
+    let found = requests(&homeserver).await;
+    assert!(send_bodies(&found)
+        .iter()
+        .any(|body| body["body"] == "a red door"));
+    assert_eq!(eyes_on(&found, "$img1"), 1);
+    assert_eq!(check_on(&found, "$img1"), 1);
+    assert!(typing_false(&found));
+    let logged = logs();
+    assert!(!logged.contains(TOKEN));
+    assert!(!logged.contains("secret-caption"));
+}
+
+#[tokio::test]
+#[serial]
+async fn a_download_failure_after_typing_marks_fail_and_keeps_the_unreadable_error() {
+    init_logs();
+    let homeserver = MockServer::start().await;
+    let evaluator = MockServer::start().await;
+    mount_homeserver(&homeserver, joined_sync(image_event(one_image(4)))).await;
+    mount_media(&homeserver, 404, b"").await;
+    let client = client_for(&homeserver).await;
+    sync_attached(
+        &client,
+        &session(format!("{}/api/api_message", evaluator.uri()), true),
+    )
+    .await;
+    wait_until(&homeserver, |found| {
+        send_bodies(found).iter().any(|body| {
+            body["body"] == "The image could not be read. The prompt was not evaluated."
+        }) && fail_on(found, "$img1") == 1
+    })
+    .await;
+
+    let found = requests(&homeserver).await;
+    assert!(send_bodies(&found).iter().any(|body| {
+        body["body"] == "The image could not be read. The prompt was not evaluated."
+    }));
+    assert_eq!(eyes_on(&found, "$img1"), 1);
+    assert_eq!(fail_on(&found, "$img1"), 1);
+    assert_eq!(check_on(&found, "$img1"), 0);
+    assert!(typing_false(&found));
+}
+
+#[tokio::test]
+#[serial]
+async fn a_failed_image_evaluator_marks_fail_and_keeps_the_no_answer_error() {
+    init_logs();
+    let homeserver = MockServer::start().await;
+    let evaluator = MockServer::start().await;
+    mount_homeserver(&homeserver, joined_sync(image_event(one_image(9)))).await;
+    mount_media(&homeserver, 200, b"png-bytes").await;
+    Mock::given(method("POST"))
+        .and(path("/api/api_message"))
+        .respond_with(ResponseTemplate::new(500).set_body_string("no"))
+        .mount(&evaluator)
+        .await;
+    let client = client_for(&homeserver).await;
+    sync_attached(
+        &client,
+        &session(format!("{}/api/api_message", evaluator.uri()), true),
+    )
+    .await;
+    wait_until(&homeserver, |found| {
+        send_bodies(found)
+            .iter()
+            .any(|body| body["body"] == "The model did not answer.")
+            && fail_on(found, "$img1") == 1
+    })
+    .await;
+
+    let found = requests(&homeserver).await;
+    assert!(send_bodies(&found)
+        .iter()
+        .any(|body| body["body"] == "The model did not answer."));
+    assert_eq!(eyes_on(&found, "$img1"), 1);
+    assert_eq!(fail_on(&found, "$img1"), 1);
+    assert_eq!(check_on(&found, "$img1"), 0);
+    assert!(typing_false(&found));
 }

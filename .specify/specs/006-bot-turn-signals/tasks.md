@@ -35,16 +35,16 @@ Data-model constraints to keep verbatim:
 
 **Purpose**: Confirm the crate stays unchanged, and record the roadmap line.
 
-- [ ] T001 Confirm `Cargo.toml` has no new dependency and `version` stays `0.4.1`. Do not refresh `Cargo.lock`.
-- [ ] T002 [P] In `.specify/memory/constitution.md`, add `006-bot-turn-signals` to the Principle IX roadmap list. Bump the constitution version from `2.2.0` to `2.3.0`, set Last Amended to the date of the edit, and add this amendment note: `Amendment 2.3.0 (MINOR): 006-bot-turn-signals is on the roadmap. The tool count and the locked stack table did not change.` Do not change any principle text other than that roadmap line.
+- [X] T001 Confirm `Cargo.toml` has no new dependency and `version` stays `0.4.1`. Do not refresh `Cargo.lock`.
+- [X] T002 [P] In `.specify/memory/constitution.md`, add `006-bot-turn-signals` to the Principle IX roadmap list. Bump the constitution version from `2.2.0` to `2.3.0`, set Last Amended to the date of the edit, and add this amendment note: `Amendment 2.3.0 (MINOR): 006-bot-turn-signals is on the roadmap. The tool count and the locked stack table did not change.` Do not change any principle text other than that roadmap line.
 
 ## Phase 2: Foundational
 
 **Purpose**: The mark sender and the in-memory mark set every story uses. No story behavior yet.
 
-- [ ] T003 Add MarkMemory to `src/bot/state.rs` as an in-memory set of `(event_id, key)` pairs already sent. It is not written to disk. It is not consulted for typing. A second insert of the same pair returns false. Do not change `room_contexts.json` or `processed_event_ids.json`.
-- [ ] T004 Add a reaction sender in `src/bot/dispatch.rs` that builds `ruma::events::reaction::ReactionEventContent` with `ruma::events::relation::Annotation` and sends it with `Room::send` on the shared client. Allowed keys are `👀`, `✅`, and `❌`. A failed send logs `room_id`, `event_id`, and the key, then returns. It does not abort the turn. Do not call this sender from a story path yet.
-- [ ] T005 Add unit tests in `src/bot/state.rs` that the same `(event_id, key)` is accepted once and rejected the second time, and that a different key for the same `event_id` is accepted.
+- [X] T003 Add MarkMemory to `src/bot/state.rs` as an in-memory set of `(event_id, key)` pairs already sent. It is not written to disk. It is not consulted for typing. A second insert of the same pair returns false. Do not change `room_contexts.json` or `processed_event_ids.json`.
+- [X] T004 Add a reaction sender in `src/bot/dispatch.rs` that builds `ruma::events::reaction::ReactionEventContent` with `ruma::events::relation::Annotation` and sends it with `Room::send` on the shared client. Allowed keys are `👀`, `✅`, and `❌`. A failed send logs `room_id`, `event_id`, and the key, then returns. It does not abort the turn. Do not call this sender from a story path yet.
+- [X] T005 Add unit tests in `src/bot/state.rs` that the same `(event_id, key)` is accepted once and rejected the second time, and that a different key for the same `event_id` is accepted.
 
 **Checkpoint**: `cargo test` passes. A text prompt still types and answers. No reaction is sent yet.
 
@@ -56,7 +56,7 @@ Data-model constraints to keep verbatim:
 
 ### Tests for User Story 1
 
-- [ ] T006 [P] [US1] Add `tests/bot_turn_signals.rs` with wiremock. One triggered `m.text` prompt:
+- [X] T006 [P] [US1] Add `tests/bot_turn_signals.rs` with wiremock. One triggered `m.text` prompt:
   - Typing is set true.
   - One `PUT` to `/send/m.reaction/` carries `rel_type` `m.annotation`, the triggering `event_id`, and key `👀`.
   - An untriggered message sends no typing notice and no `m.reaction`.
@@ -64,16 +64,16 @@ Data-model constraints to keep verbatim:
   - An event with `com.agentmatrix.bot` true sends no mark.
   - In a two-member room, an unprefixed text prompt from `@other:example.com` sends typing true and one `👀` on that event.
   - Logged lines do not contain the test access token or the prompt text.
-- [ ] T007 [P] [US1] Extend `tests/bot_image_prompt.rs` with wiremock:
+- [X] T007 [P] [US1] Extend `tests/bot_image_prompt.rs` with wiremock:
   - A triggered image refused before download, including `MODEL_ACCEPTS_IMAGES` unset, posts the existing error and sends no `m.reaction`.
   - An undecryptable event keeps the current log-only path and sends no `m.reaction`.
   - A triggered image that passes the pre-download refusals and sets typing true sends one `👀` on that event before the model answers.
 
 ### Implementation for User Story 1
 
-- [ ] T008 [US1] In `src/bot/dispatch.rs`, when `answer_with_agent_zero` sets typing true, send one `👀` on that `event_id` unless MarkMemory already has that pair. Keep the existing typing notice.
-- [ ] T009 [US1] In `src/bot/dispatch.rs`, when `answer_image_inner` sets typing true after the pre-download refusals, send one `👀` on that `event_id` unless MarkMemory already has that pair. Capability, count, declared size, and unreadable content that stop before typing send no mark.
-- [ ] T010 [US1] In `src/bot/dispatch.rs`, leave `FastReply`, `NoTrigger`, `DropSelf`, `DropDuplicate`, `DropStale`, `DropNotText`, and `UnableToDecrypt` with no mark and no new typing notice.
+- [X] T008 [US1] In `src/bot/dispatch.rs`, when `answer_with_agent_zero` sets typing true, send one `👀` on that `event_id` unless MarkMemory already has that pair. Keep the existing typing notice.
+- [X] T009 [US1] In `src/bot/dispatch.rs`, when `answer_image_inner` sets typing true after the pre-download refusals, send one `👀` on that `event_id` unless MarkMemory already has that pair. Capability, count, declared size, and unreadable content that stop before typing send no mark.
+- [X] T010 [US1] In `src/bot/dispatch.rs`, leave `FastReply`, `NoTrigger`, `DropSelf`, `DropDuplicate`, `DropStale`, `DropNotText`, and `UnableToDecrypt` with no mark and no new typing notice.
 
 **Checkpoint**: US1 tests pass. A triggered text prompt shows typing and `👀`. Fast commands and early image refusals stay unmarked.
 
@@ -85,17 +85,17 @@ Data-model constraints to keep verbatim:
 
 ### Tests for User Story 2
 
-- [ ] T011 [P] [US2] Extend `tests/bot_turn_signals.rs`:
+- [X] T011 [P] [US2] Extend `tests/bot_turn_signals.rs`:
   - After the model reply is posted, typing is set false and one `m.reaction` carries key `✅` on the same triggering `event_id`.
   - The earlier `👀` reaction is not redacted.
   - A second delivery of the same triggering event in the same process does not send a second `👀` or a second `✅`.
   - Two triggered text prompts in flight each get their own `👀` and their own `✅` on their own `event_id`. One turn does not mark the other event.
-- [ ] T012 [P] [US2] Extend `tests/bot_image_prompt.rs`: a triggered image that the model answers gets the same `👀` then `✅` path, and typing ends false.
+- [X] T012 [P] [US2] Extend `tests/bot_image_prompt.rs`: a triggered image that the model answers gets the same `👀` then `✅` path, and typing ends false.
 
 ### Implementation for User Story 2
 
-- [ ] T013 [US2] In `src/bot/dispatch.rs`, after `send_reply` posts the model answer, send one `✅` on the triggering `event_id` unless MarkMemory already has that pair. Do not remove `👀`. Do this for both the text turn and the image turn.
-- [ ] T014 [US2] In `src/bot/dispatch.rs`, if `send_reply` does not post the model answer, do not send `✅`.
+- [X] T013 [US2] In `src/bot/dispatch.rs`, after `send_reply` posts the model answer, send one `✅` on the triggering `event_id` unless MarkMemory already has that pair. Do not remove `👀`. Do this for both the text turn and the image turn.
+- [X] T014 [US2] In `src/bot/dispatch.rs`, if `send_reply` does not post the model answer, do not send `✅`.
 
 **Checkpoint**: US2 tests pass. A successful text or image turn ends with typing off and `👀` plus `✅` on the triggering message.
 
@@ -107,17 +107,17 @@ Data-model constraints to keep verbatim:
 
 ### Tests for User Story 3
 
-- [ ] T015 [P] [US3] Extend `tests/bot_turn_signals.rs`:
+- [X] T015 [P] [US3] Extend `tests/bot_turn_signals.rs`:
   - A failed evaluator call on a text prompt sets typing false, sends `❌`, sends no `✅`, and posts no new room error.
   - If the `👀` send fails and the evaluator then fails, typing is set false, one `❌` is sent, no `✅` is sent, and the model answer is not posted.
-- [ ] T016 [P] [US3] Extend `tests/bot_image_prompt.rs`:
+- [X] T016 [P] [US3] Extend `tests/bot_image_prompt.rs`:
   - A download failure after typing started posts `The image could not be read. The prompt was not evaluated.`, sends `❌`, and sends no `✅`.
   - A sent image whose evaluator call fails posts `The model did not answer.`, sends `❌`, and sends no `✅`.
 
 ### Implementation for User Story 3
 
-- [ ] T017 [US3] In `src/bot/dispatch.rs`, when a started turn ends with `answer_posted` false, send one `❌` on the triggering `event_id` unless MarkMemory already has that pair. Do this even if the `👀` send failed. Do not send `✅`. Do not change the existing room error text. The turn ends when the existing Agent Zero call returns, fails, or reaches its timeout.
-- [ ] T018 [US3] In `src/bot/dispatch.rs`, a failed reaction send still posts the model answer or the existing room error when the turn has one. A failed typing update keeps the current log-and-continue path and does not drop the turn.
+- [X] T017 [US3] In `src/bot/dispatch.rs`, when a started turn ends with `answer_posted` false, send one `❌` on the triggering `event_id` unless MarkMemory already has that pair. Do this even if the `👀` send failed. Do not send `✅`. Do not change the existing room error text. The turn ends when the existing Agent Zero call returns, fails, or reaches its timeout.
+- [X] T018 [US3] In `src/bot/dispatch.rs`, a failed reaction send still posts the model answer or the existing room error when the turn has one. A failed typing update keeps the current log-and-continue path and does not drop the turn.
 
 **Checkpoint**: US3 tests pass. A failed started turn shows `❌` and no `✅`.
 
@@ -125,11 +125,11 @@ Data-model constraints to keep verbatim:
 
 **Purpose**: Docs, both Cargo builds, and the lab guide. Do not deploy unless the user asks.
 
-- [ ] T019 [P] Update `src/AGENTS.md` so the `src/bot/dispatch.rs` line records the typing notice and the `👀`, `✅`, and `❌` marks. Update the root `AGENTS.md` `.specify/` index to say `tasks.md` exists for `006-bot-turn-signals`.
-- [ ] T020 Run `cargo fmt --all --check`, `cargo clippy --all-targets -- -D warnings`, `cargo clippy --all-targets --features e2ee -- -D warnings`, `cargo test`, and `cargo test --features e2ee`.
-- [ ] T021 Confirm `spec/matrix-mcp-v1-v2.yml` is unchanged and `Cargo.toml` `version` is still `0.4.1`.
-- [ ] T022 Leave the `@agent0-5` lab checks in `.specify/specs/006-bot-turn-signals/quickstart.md` unrun until the user asks to deploy. FR-012 and SC-007 are lab checks: the same triggered prompt must show the same marks in an unencrypted room and in an encrypted room. Do not upgrade any other agent.
-- [ ] T023 Confirm that when `BOT_ENABLED` is not `true`, `bot::attach` is not called, `/health` reports `botEnabled: false`, and this feature sends no typing notice and no mark. Reuse the existing health and config tests. Do not start the bot handlers for this check.
+- [X] T019 [P] Update `src/AGENTS.md` so the `src/bot/dispatch.rs` line records the typing notice and the `👀`, `✅`, and `❌` marks. Update the root `AGENTS.md` `.specify/` index to say `tasks.md` exists for `006-bot-turn-signals`.
+- [X] T020 Run `cargo fmt --all --check`, `cargo clippy --all-targets -- -D warnings`, `cargo clippy --all-targets --features e2ee -- -D warnings`, `cargo test`, and `cargo test --features e2ee`.
+- [X] T021 Confirm `spec/matrix-mcp-v1-v2.yml` is unchanged and `Cargo.toml` `version` is still `0.4.1`.
+- [X] T022 Leave the `@agent0-5` lab checks in `.specify/specs/006-bot-turn-signals/quickstart.md` unrun until the user asks to deploy. FR-012 and SC-007 are lab checks: the same triggered prompt must show the same marks in an unencrypted room and in an encrypted room. Do not upgrade any other agent. The user asked to deploy this canary to `@agent0-2`. The lab result is `spec/T022-Agent0-2-Turn-Signals-Result-20261226.md`.
+- [X] T023 Confirm that when `BOT_ENABLED` is not `true`, `bot::attach` is not called, `/health` reports `botEnabled: false`, and this feature sends no typing notice and no mark. Reuse the existing health and config tests. Do not start the bot handlers for this check.
 
 **Checkpoint**: Both builds pass. The feature is ready for a lab deploy only when asked.
 

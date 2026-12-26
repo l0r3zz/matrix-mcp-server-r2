@@ -119,6 +119,7 @@ async fn answer_with_agent_zero(
     prompt: String,
 ) {
     set_typing(&room, true).await;
+    place_mark(&ctx, &room, &event_id, MARK_EYES).await;
     let room_id = room.room_id().to_string();
     let (state_dir, choice) = resolve_context(&ctx, &room_id).await;
     let context_id = choice.context_id;
@@ -144,7 +145,11 @@ async fn answer_with_agent_zero(
                     }
                 }
             }
-            send_reply(&room, &success.reply).await
+            let posted = send_reply(&room, &success.reply).await;
+            if posted {
+                place_mark(&ctx, &room, &event_id, MARK_CHECK).await;
+            }
+            posted
         }
         Err(AgentZeroError::AgentZeroAuth { .. } | AgentZeroError::AgentZeroUnavailable) => {
             tracing::warn!(
@@ -154,6 +159,9 @@ async fn answer_with_agent_zero(
             false
         }
     };
+    if !posted {
+        place_mark(&ctx, &room, &event_id, MARK_FAIL).await;
+    }
     settle_reply(&ctx, &event_id, posted).await;
     set_typing(&room, false).await;
 }
@@ -324,6 +332,7 @@ async fn answer_image_inner(
         return send_plain(room, ERR_UNREADABLE).await;
     };
     set_typing(room, true).await;
+    place_mark(ctx, room, event_id, MARK_EYES).await;
     let downloaded = room
         .client()
         .media()
@@ -341,6 +350,7 @@ async fn answer_image_inner(
         Err(_) => {
             log_image(room_id, event_id, "refuse_unreadable");
             let posted = send_plain(room, ERR_UNREADABLE).await;
+            place_mark(ctx, room, event_id, MARK_FAIL).await;
             set_typing(room, false).await;
             return posted;
         }
@@ -349,6 +359,7 @@ async fn answer_image_inner(
         log_image(room_id, event_id, stop_class(stop));
         let posted = send_plain(room, image_stop_text(stop)).await;
         drop(bytes);
+        place_mark(ctx, room, event_id, MARK_FAIL).await;
         set_typing(room, false).await;
         return posted;
     }
@@ -382,11 +393,19 @@ async fn answer_image_inner(
                     }
                 }
             }
-            send_reply(room, &success.reply).await
+            let posted = send_reply(room, &success.reply).await;
+            if posted {
+                place_mark(ctx, room, event_id, MARK_CHECK).await;
+            } else {
+                place_mark(ctx, room, event_id, MARK_FAIL).await;
+            }
+            posted
         }
         Err(AgentZeroError::AgentZeroAuth { .. } | AgentZeroError::AgentZeroUnavailable) => {
             log_image(room_id, event_id, "evaluator_failed");
-            send_plain(room, ERR_NO_ANSWER).await
+            let posted = send_plain(room, ERR_NO_ANSWER).await;
+            place_mark(ctx, room, event_id, MARK_FAIL).await;
+            posted
         }
     };
     set_typing(room, false).await;
@@ -540,6 +559,62 @@ pub(crate) async fn send_marked(
         room.send_raw("m.room.message", value).await.map(|_| ())
     } else {
         room.send(content).await.map(|_| ())
+    }
+}
+
+/// Allowed reaction keys for a triggered Agent Zero turn.
+const MARK_EYES: &str = "👀";
+const MARK_CHECK: &str = "✅";
+const MARK_FAIL: &str = "❌";
+
+/// Place one allowed mark unless this process already recorded that pair.
+///
+/// The state lock is dropped before the reaction send.
+async fn place_mark(ctx: &Arc<Runtime>, room: &matrix_sdk::Room, event_id: &str, key: &str) {
+    let first = {
+        let mut state = ctx.state.lock().await;
+        state.remember_mark(event_id, key)
+    };
+    if first {
+        send_mark(room, event_id, key).await;
+    }
+}
+
+/// Send one `m.reaction` on `event_id`. A failed send is logged and does not abort the turn.
+///
+/// The shared room client encrypts the reaction in an encrypted room.
+async fn send_mark(room: &matrix_sdk::Room, event_id: &str, key: &str) {
+    if key != MARK_EYES && key != MARK_CHECK && key != MARK_FAIL {
+        tracing::warn!(
+            room_id = %room.room_id(),
+            event_id,
+            key,
+            "Reaction key was not allowed"
+        );
+        return;
+    }
+    let owned_event_id = match ruma::OwnedEventId::try_from(event_id) {
+        Ok(owned_event_id) => owned_event_id,
+        Err(error) => {
+            tracing::warn!(
+                room_id = %room.room_id(),
+                event_id,
+                key,
+                "Reaction event id was not valid: {error}"
+            );
+            return;
+        }
+    };
+    let content = ruma::events::reaction::ReactionEventContent::new(
+        ruma::events::relation::Annotation::new(owned_event_id, key.to_string()),
+    );
+    if let Err(error) = room.send(content).await {
+        tracing::warn!(
+            room_id = %room.room_id(),
+            event_id,
+            key,
+            "Reaction was not sent: {error}"
+        );
     }
 }
 
