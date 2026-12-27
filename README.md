@@ -1,17 +1,17 @@
 # Matrix-MCP-SVR-R2 (`matrix-mcp-server-r2`)
 
-> Production Rust Matrix MCP Server (`matrix-sdk 0.19` + `rmcp 1.4` Streamable HTTP) with **25 tools** and **strict cross-signed E2EE** (`vodozemac` + SQLite + Secret Storage SSSS). Drop-in replacement and superset of [matrix-mcp-server](https://github.com/mjknowles/matrix-mcp-server).
+> Production Rust Matrix MCP Server (`matrix-sdk 0.19` + `rmcp 1.4` Streamable HTTP) with **29 tools** and **strict cross-signed E2EE** (`vodozemac` + SQLite + Secret Storage SSSS). Drop-in replacement and superset of [matrix-mcp-server](https://github.com/mjknowles/matrix-mcp-server).
 
 ## Two Operating Modes in One Binary
 
-1. **Standalone MCP Server Mode (`BOT_ENABLED=false`, default)** — Use with **Claude Code, Claude Desktop, Cursor, Windsurf, Zed, OpenCode, Goose**, or any MCP client supporting Streamable HTTP (`http://localhost:3000/mcp`). Exposes **25 Matrix + E2EE tools** (rooms, messages, encrypted file upload/download, invites, profiles, search) against **any standard Matrix homeserver** (Continuwuity, Conduit, Synapse, Dendrite) without requiring MAS/MSC3861 OAuth.
-2. **Agent Zero Integrated Fleet Mode (`BOT_ENABLED=true`, optional)** — Battle-tested autonomous multi-agent architecture powering the **Agent-Matrix** sovereign fleet. Shares a single `matrix-sdk::Client`, device ID, and SQLite E2EE crypto store between the proactive `/mcp` tool server and a reactive `/sync` bot that dispatches `@agent` mentions, DMs, and image attachments directly to Agent Zero.
+1. **Standalone MCP Server Mode (`BOT_ENABLED=false`, default)** — Use with **Claude Code, Claude Desktop, Cursor, Windsurf, Zed, OpenCode, Goose**, or any MCP client supporting Streamable HTTP (`http://localhost:3000/mcp`). Exposes **29 Matrix + E2EE tools** (rooms, messages, reactions, edits, redactions, encrypted file upload/download, invites, profiles, search, and `send_and_wait`) against **any standard Matrix homeserver** (Continuwuity, Conduit, Synapse, Dendrite) without requiring MAS/MSC3861 OAuth.
+2. **Agent Zero Integrated Fleet Mode (`BOT_ENABLED=true`, optional)** — Battle-tested autonomous multi-agent architecture powering the **Agent-Matrix** sovereign fleet. Shares a single `matrix-sdk::Client`, device ID, and SQLite E2EE crypto store between the proactive `/mcp` tool server and a reactive `/sync` bot that dispatches `@agent` mentions, DMs, image attachments, and a generic file in a two-member room directly to Agent Zero.
 
 ---
 
 ## 10-Second Quick Start (Prebuilt Docker Image or Binary)
 
-No Rust toolchain required — pull the prebuilt E2EE image from GHCR (or download the `x86_64-unknown-linux-gnu` binary from [GitHub Releases](https://github.com/l0r3zz/matrix-mcp-server-r2/releases)):
+No Rust toolchain required — pull the prebuilt E2EE image from GHCR (or download the `x86_64-unknown-linux-gnu` binary from [GitHub Releases](https://github.com/l0r3zz/matrix-mcp-server-r2/releases)). The published `v0.5.0` image is the 25-tool freeze. Build this branch to run the 29-tool surface.
 
 ```bash
 docker run --rm -p 3000:3000 \
@@ -39,13 +39,27 @@ Connect any MCP client (Claude Code, Cursor, Windsurf, Zed, etc.) to `http://loc
 
 ---
 
-## Latest Release: `v0.5.0`
+## Current branch: `release/v0.5`
 
-`v0.5.0` is the current release (`Cargo.toml` version `0.5.0`, git tag `v0.5.0`).
+`Cargo.toml` version is `0.5.0`. This branch registers **29 tools**.
+The published tag `v0.5.0` and image `ghcr.io/l0r3zz/matrix-mcp-server-r2:v0.5.0` are the earlier 25-tool freeze. Pull that image only when you want that freeze. Build this branch, or wait for the next published tag, to run the 29-tool surface.
 
-### What is New in `v0.5.0`
+### What is New on `release/v0.5`
+- **Two-member file wake (`BOT_ENABLED=true`)**: One generic `m.file` in a room with exactly two joined members wakes Agent Zero, including a bare drop with no caption. The file is downloaded, saved under `MATRIX_DOWNLOAD_DIR` (default `/a0/usr/workdir/downloads`), and attached as `{filename, base64}`. The saved path is in the prompt. A caption is the prompt text. `MODEL_ACCEPTS_IMAGES` does not gate a generic file. The size limit stays 10 MB (`10_485_760` bytes). A larger room stays quiet. `m.audio` and `m.video` stay ignored. An image keeps the existing image path.
+- **Four new tools (`25` to `29`)**:
+  - `react_to_message` (`roomId`, `eventId`, `emoji`) places one reaction.
+  - `edit_message` (`roomId`, `eventId`, `newMessage`, `messageType?`) replaces the text of a message this account sent.
+  - `redact_message` (`roomId`, `eventId`, `reason?`) redacts an event this account is allowed to remove.
+  - `send_and_wait` (`roomId`, `message`, `targetUserId?`, `timeoutSeconds?`) sends one message and waits for the next qualifying reply. Default wait is 60 seconds. Minimum 1. Maximum 300.
 - **Bot turn signals (`BOT_ENABLED=true`)**: A triggered Agent Zero turn keeps the existing typing notice and places one `👀` on the triggering message. A posted model answer places one `✅` and leaves `👀` in place. A started turn that posts no model answer places one `❌`. Fast commands, untriggered messages, and image refusals before evaluation get no mark.
-- The MCP tool surface stays 25 tools. `spec/matrix-mcp-v1-v2.yml` is unchanged.
+
+### What is New in tagged `v0.5.0`
+- Bot turn signals, as above.
+- The tagged tool surface is 25 tools.
+
+### File wake refusals (`BOT_ENABLED=true`)
+
+A declared size over 10 MB posts `The file is too large. The prompt was not evaluated.` and sends no mark. A download or save failure posts `The file could not be read. The prompt was not evaluated.` and `❌` after the turn starts. A downloaded length over the limit posts the too-large error and `❌`.
 
 ### What is New in `v0.4.1`
 - **Outbound & Inbound E2EE File Transfers (`send_file` & `download_file`)**: Upload (`m.file`, `m.image`, `m.audio`, `m.video`) and download/decrypt attachments (both plaintext `mxc://` and E2EE AES-256-CTR `EncryptedFile`) directly to disk or base64.
@@ -55,7 +69,7 @@ Connect any MCP client (Claude Code, Cursor, Windsurf, Zed, etc.) to `http://loc
 
 ### Image attachments (`BOT_ENABLED=true`)
 
-When `BOT_ENABLED=true`, a triggered prompt can carry one image file from a Matrix client. The server sends that image to the backend model that evaluates the prompt. Set `MODEL_ACCEPTS_IMAGES=true` only when that Agent Zero model accepts images. If the variable is unset or has any other value, the server posts one room error and does not evaluate the prompt. Other file types stay on the existing path. One image per message is supported.
+When `BOT_ENABLED=true`, a triggered prompt can carry one image file from a Matrix client. The server sends that image to the backend model that evaluates the prompt. Set `MODEL_ACCEPTS_IMAGES=true` only when that Agent Zero model accepts images. If the variable is unset or has any other value, the server posts one room error and does not evaluate the prompt. One image per message is supported. A generic file in a two-member room uses the file-wake path above.
 
 ### Invite retry (`BOT_ENABLED=true`)
 
@@ -71,7 +85,8 @@ A trusted invite whose first join returns HTTP 403 because the user is not invit
 | 3 | v2 Implementation -- E2EE | Done (v0.2.0; gates T014 and T016 passed on agent0-5) |
 | 4 | Integration testing & deployment | Done (v0.4.0) |
 | 5 | E2EE file upload/download (`send_file`, `download_file`) & Room v12 routing | Done (v0.4.1) |
-| 6 | Bot turn signals (`👀`, `✅`, `❌`) on a triggered Agent Zero turn | Done (v0.5.0) |
+| 6 | Bot turn signals (`👀`, `✅`, `❌`) on a triggered Agent Zero turn | Done (tagged v0.5.0) |
+| 7 | Two-member file wake and four room tools (`react_to_message`, `edit_message`, `redact_message`, `send_and_wait`) | Done on `release/v0.5` (29 tools) |
 
 ## Upgrading
 
@@ -83,7 +98,7 @@ A trusted invite whose first join returns HTTP 403 because the user is not invit
 | v0.2.x with the separate Matrix bot still running | Agent-Matrix v0.93 integrated-bot upgrade, then [`docs/upgrade-to-v0.4.0.md`](docs/upgrade-to-v0.4.0.md) |
 | v0.1.x on Agent-Matrix v0.91 | [`docs/upgrade-to-v0.2.0.md`](docs/upgrade-to-v0.2.0.md), then the v0.93 upgrade, then the v0.4.0 guide |
 
-v0.5.0 keeps the existing Matrix device and crypto store. Restart only `run_mcp`. Leave `run_bot` stopped.
+v0.5 keeps the existing Matrix device and crypto store. Restart only `run_mcp`. Leave `run_bot` stopped. The upgrade guide covers the 29-tool branch. The published `v0.5.0` image is still the 25-tool freeze.
 
 ## Why Rust?
 
@@ -100,7 +115,7 @@ v0.5.0 keeps the existing Matrix device and crypto store. Restart only `run_mcp`
   (Claude / Cursor -------------->  (CORS, trace) --> StreamableHttpService
    / Agent Zero)                                           |
                                                     ServerHandler
-                                                    (23 + 2 MCP tools, 25 total)
+                                                    (27 + 2 MCP tools, 29 total)
                                                          |
                                                     matrix-sdk Client
                                                     (Shared SQLite E2EE Store)
@@ -108,14 +123,15 @@ v0.5.0 keeps the existing Matrix device and crypto store. Restart only `run_mcp`
                                                     Matrix Homeserver
 ```
 
-## Tools: 23 + 2 (25 total)
+## Tools: 27 + 2 (29 total)
 
-The router registers 25 tools. Twenty-three operate on Matrix rooms, messages, files/attachments, members, profiles, and discovery. Two manage E2EE. The E2EE pair is not a second set of 25.
+The router registers 29 tools. Twenty-seven operate on Matrix rooms, messages, files/attachments, members, profiles, and discovery. Two manage E2EE. The E2EE pair is not a second set of 29.
 
 | Category | Tools |
 |----------|-------|
 | Rooms | list_joined_rooms, get_room_info, create_room, join_room, leave_room, list_invitations |
-| Messages & Files | get_room_messages, get_messages_by_date, send_message, send_direct_message, send_file, download_file |
+| Messages & Files | get_room_messages, get_messages_by_date, send_message, send_direct_message, send_file, download_file, send_and_wait |
+| Room actions | react_to_message, edit_message, redact_message |
 | Members | get_room_members, invite_user, identify_active_users |
 | Profiles | get_user_profile, get_my_profile, get_all_users |
 | Admin | set_room_name, set_room_topic |
@@ -194,7 +210,8 @@ See `.env.example` for the full list.
 | `PORT` | Server port (default: 3000) |
 | `E2EE_ENABLED` | Set to `true` to open the SQLite crypto store. The binary must be built with `--features e2ee` |
 | `BOT_ENABLED` | Default `false` (standalone MCP mode). Set to `true` to enable the reactive Agent Zero Matrix bot and invite reconciler |
-| `MODEL_ACCEPTS_IMAGES` | Set to `true` only when the Agent Zero model accepts images. Any other value refuses an image prompt |
+| `MODEL_ACCEPTS_IMAGES` | Set to `true` only when the Agent Zero model accepts images. Any other value refuses an image prompt. A generic file wake does not use this flag |
+| `MATRIX_DOWNLOAD_DIR` | Directory for downloaded files. Default `/a0/usr/workdir/downloads` |
 | `A0_CONTEXT_CAP_MB` | Rotate a room to a fresh Agent Zero context past this many megabytes. Default `1`. `0` disables the cap |
 | `A0_CHATS_DIR` | Root of the Agent Zero chats tree, `<chats>/<context_id>/chat.json`. Default `/a0/usr/chats` |
 
@@ -259,11 +276,12 @@ src/
     e2ee.rs            # Cross-signing bootstrap
     cache.rs           # TTL-based client cache
   mcp/
-    server.rs          # MatrixMcpServer: 23 + 2 tools (25 total)
+    server.rs          # MatrixMcpServer: 27 + 2 tools (29 total)
+  wait.rs              # Process-wide send_and_wait observer
   bot/
     mod.rs             # Handler registration when BOT_ENABLED=true
-    trigger.rs         # Prompt prefix and image decision
-    dispatch.rs        # Fast replies, text prompts, and one image
+    trigger.rs         # Prompt prefix, image decision, and two-member file wake
+    dispatch.rs        # Fast replies, text prompts, one image, and one generic file
     agent_zero.rs      # POST to the Agent Zero model
     invites.rs         # Trusted-invite reconciler
     trusted.rs         # Trusted-sender lookup

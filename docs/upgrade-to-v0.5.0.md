@@ -1,24 +1,29 @@
-# Upgrade guide: matrix-mcp-server-r2 to v0.5.0
+# Upgrade guide: matrix-mcp-server-r2 to v0.5
 
-This guide moves an agent that already runs matrix-mcp-server-r2 v0.4.1 to v0.5.0. The previous release is v0.4.1. v0.5.0 keeps the same Matrix device and the same crypto store. It adds eyes, check, and failure marks on a triggered Agent Zero turn, and it keeps the existing typing notice.
+This guide moves an agent that already runs matrix-mcp-server-r2 v0.4.1 to the v0.5 line. The previous release is v0.4.1. v0.5 keeps the same Matrix device and the same crypto store. It adds eyes, check, and failure marks on a triggered Agent Zero turn, a generic file wake in a two-member room, and four tools: `react_to_message`, `edit_message`, `redact_message`, and `send_and_wait`.
+
+`Cargo.toml` on `release/v0.5` still reports `0.5.0`. The published tag `v0.5.0` and image `ghcr.io/l0r3zz/matrix-mcp-server-r2:0.5.0` are the 25-tool freeze. That image does not include file wake or the four new tools. Build `release/v0.5`, or wait for the next published tag, to install the 29-tool binary.
 
 ## Which guide
 
 | You are on | Do this first |
 |------------|----------------|
 | v0.4.1 with `BOT_ENABLED=true` and `run_bot` stopped | This guide |
+| tagged v0.5.0 (25 tools) | This guide, using a 29-tool binary built from `release/v0.5` |
 | v0.4.0 | Replace the binary with v0.4.1, then this guide |
 | v0.3.x | [`docs/upgrade-to-v0.4.0.md`](upgrade-to-v0.4.0.md), then this guide |
 
 ## What changes
 
-- The MCP tool surface stays 25 tools. `spec/matrix-mcp-v1-v2.yml` does not change.
+- The MCP tool surface is 29 tools. `spec/matrix-mcp-v1-v2.yml` adds `react_to_message`, `edit_message`, `redact_message`, and `send_and_wait`. The previous 25 names stay unchanged.
 - With `BOT_ENABLED=true`, a triggered text or image turn still shows typing. The triggering message also gets one `👀`.
 - After the model answer is posted, typing stops and the same message gets one `✅`. `👀` stays.
 - A started turn that posts no model answer gets one `❌` and no `✅`.
 - Fast commands, untriggered messages, own messages, undecryptable events, and image refusals before evaluation get no mark.
+- With `BOT_ENABLED=true`, one generic `m.file` in a room with exactly two joined members wakes Agent Zero. The file is saved under `MATRIX_DOWNLOAD_DIR` (default `/a0/usr/workdir/downloads`). The prompt carries the saved path and one `{filename, base64}` attachment. A larger room stays quiet. The size limit stays 10 MB (`10_485_760` bytes).
+- `send_and_wait` works with `BOT_ENABLED` false or true. Default wait is 60 seconds. Minimum 1. Maximum 300.
 
-`GET /health` still reports `version`, `e2ee`, `crossSigned`, and `botEnabled`. After this upgrade, `version` is `0.5.0`.
+`GET /health` still reports `version`, `e2ee`, `crossSigned`, and `botEnabled`. After this upgrade, `version` is `0.5.0`. Confirm the 29-tool surface with `tools/list`. The version string alone does not distinguish the 25-tool tag from this branch.
 
 In an encrypted room, `matrix-sdk` 0.19.1 sends `m.reaction` as plaintext. The model reply in that room stays encrypted.
 
@@ -28,6 +33,7 @@ In an encrypted room, `matrix-sdk` 0.19.1 sends `m.reaction` as plaintext. The m
 - Do not restart the agent container. Restart only `run_mcp`.
 - Do not start `run_bot`. The integrated bot stays on while `run_bot` stays stopped.
 - Do not change `CRYPTO_STORE_PATH`, the recovery key, or the Matrix access token as part of this upgrade.
+- Do not treat `ghcr.io/l0r3zz/matrix-mcp-server-r2:0.5.0` as the 29-tool image. That tag is the 25-tool freeze. Its binary sha256 is `cb56b67cd7c65232137d3658547d3d86319a0c3af17ebd53cb76007a570dc6d2`.
 
 ## Upgrade one agent
 
@@ -46,37 +52,31 @@ Record the device id before the swap:
 docker exec agent0-N cat /a0/usr/workdir/matrix-mcp-server/crypto-store/.device-id
 ```
 
-### 2. Install the v0.5.0 binary
+### 2. Install the 29-tool binary
 
-The published image is `ghcr.io/l0r3zz/matrix-mcp-server-r2:0.5.0`. The binary in that image is `/usr/local/bin/matrix-mcp-server-r2`. Its sha256 is `cb56b67cd7c65232137d3658547d3d86319a0c3af17ebd53cb76007a570dc6d2`.
+Build `release/v0.5` with `--features e2ee`, or use a later published tag once one exists. `--version` still prints `matrix-mcp-server-r2 0.5.0`.
 
 ```bash
-docker pull ghcr.io/l0r3zz/matrix-mcp-server-r2:0.5.0
-cid=$(docker create ghcr.io/l0r3zz/matrix-mcp-server-r2:0.5.0)
-docker cp "$cid":/usr/local/bin/matrix-mcp-server-r2 /tmp/matrix-mcp-server-r2-050
-docker rm "$cid"
-chmod 755 /tmp/matrix-mcp-server-r2-050
-sha256sum /tmp/matrix-mcp-server-r2-050
-/tmp/matrix-mcp-server-r2-050 --version
+cargo build --release --features e2ee
+./target/release/matrix-mcp-server-r2 --version
+sha256sum ./target/release/matrix-mcp-server-r2
 ```
 
-`--version` must print `matrix-mcp-server-r2 0.5.0`. The checksum must match the hash above.
-
-Keep the previous binary. Do not overwrite an older backup such as `bak-pre-006`.
+Keep the previous binary. Do not overwrite an older backup such as `bak-pre-050`.
 
 ```bash
 docker exec agent0-N cp -a \
   /a0/usr/workdir/matrix-mcp-server/matrix-mcp-server-r2 \
-  /a0/usr/workdir/matrix-mcp-server/matrix-mcp-server-r2.bak-pre-050
+  /a0/usr/workdir/matrix-mcp-server/matrix-mcp-server-r2.bak-pre-007
 docker exec agent0-N supervisorctl stop run_mcp
-docker cp /tmp/matrix-mcp-server-r2-050 \
+docker cp ./target/release/matrix-mcp-server-r2 \
   agent0-N:/a0/usr/workdir/matrix-mcp-server/matrix-mcp-server-r2
 docker exec agent0-N chmod 755 /a0/usr/workdir/matrix-mcp-server/matrix-mcp-server-r2
 docker exec agent0-N /a0/usr/workdir/matrix-mcp-server/matrix-mcp-server-r2 --version
 docker exec agent0-N supervisorctl start run_mcp
 ```
 
-`deploy-mms-r2-to-agent.sh` still defaults to tag `0.4.0.2`. If you use it, set `MMS_R2_TAG=0.5.0`, then stop and start `run_mcp` yourself. Do not follow that script's hint to run `switch-mcp-server.sh rust`. The script's `all` target covers agents 1 through 5. Deploy agent 6 by instance number.
+`deploy-mms-r2-to-agent.sh` still defaults to tag `0.4.0.2`. If you use it, set `MMS_R2_TAG` only after a 29-tool image is published. Then stop and start `run_mcp` yourself. Do not follow that script's hint to run `switch-mcp-server.sh rust`. The script's `all` target covers agents 1 through 5. Deploy agent 6 by instance number.
 
 ### 3. Check health
 
@@ -96,6 +96,7 @@ Pass when all of these are true:
 - the device id is the same string you recorded in step 1
 - `run_mcp` is `RUNNING`
 - `run_bot` is still `EXITED` or `STOPPED`
+- `tools/list` returns 29 names, including `react_to_message`, `edit_message`, `redact_message`, and `send_and_wait`
 
 `supervisorctl status` returns exit code 3 when `run_bot` is `EXITED`. That is the expected state.
 
@@ -110,4 +111,4 @@ Confirm `run_bot` is still stopped after the status change.
 
 ## Rollback
 
-Stop `run_mcp`, copy `matrix-mcp-server-r2.bak-pre-050` back to `matrix-mcp-server-r2`, and start `run_mcp`. The device id must still match. `/health` then reports `0.4.1` for a backup taken from that release.
+Stop `run_mcp`, copy `matrix-mcp-server-r2.bak-pre-007` back to `matrix-mcp-server-r2`, and start `run_mcp`. The device id must still match. A backup taken from tagged v0.5.0 restores the 25-tool surface. A backup taken from v0.4.1 reports `0.4.1` on `/health`.
