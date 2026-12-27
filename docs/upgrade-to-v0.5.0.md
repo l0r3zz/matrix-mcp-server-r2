@@ -48,7 +48,7 @@ docker exec agent0-N cat /a0/usr/workdir/matrix-mcp-server/crypto-store/.device-
 
 ### 2. Install the v0.5.0 binary
 
-The published image is `ghcr.io/l0r3zz/matrix-mcp-server-r2:0.5.0`. The binary in that image is `/usr/local/bin/matrix-mcp-server-r2`.
+The published image is `ghcr.io/l0r3zz/matrix-mcp-server-r2:0.5.0`. The binary in that image is `/usr/local/bin/matrix-mcp-server-r2`. Its sha256 is `cb56b67cd7c65232137d3658547d3d86319a0c3af17ebd53cb76007a570dc6d2`.
 
 ```bash
 docker pull ghcr.io/l0r3zz/matrix-mcp-server-r2:0.5.0
@@ -60,7 +60,7 @@ sha256sum /tmp/matrix-mcp-server-r2-050
 /tmp/matrix-mcp-server-r2-050 --version
 ```
 
-`--version` must print `matrix-mcp-server-r2 0.5.0`. Record the checksum from the published image.
+`--version` must print `matrix-mcp-server-r2 0.5.0`. The checksum must match the hash above.
 
 Keep the previous binary. Do not overwrite an older backup such as `bak-pre-006`.
 
