@@ -8,6 +8,7 @@ mod error;
 mod health;
 mod matrix;
 mod mcp;
+mod wait;
 
 use config::Config;
 use error::AppError;
@@ -68,6 +69,7 @@ async fn main() -> Result<(), AppError> {
             .build()
             .await
             .map_err(|e| AppError::MatrixClient(format!("Failed to build stub client: {}", e)))?;
+        wait::register(&client);
         let sync_handle = tokio::spawn(async {});
         let cleanup_handle = tokio::spawn(async {});
         (client, sync_handle, cleanup_handle, None, None)
@@ -132,6 +134,7 @@ async fn main() -> Result<(), AppError> {
         } else {
             None
         };
+        wait::register(&client);
         let sync_handle = matrix::client::start_background_sync(
             // The sync loop shares this client. The clone does not open a store.
             client.clone(),

@@ -5,8 +5,8 @@ in the Agent-Matrix fleet. It connects to the agent's Continuwuity homeserver
 using a single `matrix-sdk` 0.19 client and a single persistent SQLite crypto
 store per agent container, serving:
 
-1. **Proactive MCP Tools (`/mcp`)**: A unified `21 + 2` tool surface where the
-   20 existing tool names transparently support Cross-Signed E2EE by default
+1. **Proactive MCP Tools (`/mcp`)**: A unified 29-tool surface where the
+   existing tool names transparently support Cross-Signed E2EE by default
    (with automatic pre-flight `/keys/query` fallback to unencrypted rooms when
    an invitee lacks cross-signed E2EE keys), plus `bootstrap_e2ee` and
    `get_encryption_status`.
@@ -125,6 +125,10 @@ Features MUST be delivered incrementally per the roadmap phases:
    the model cannot take the image or the image will not be included.
 5. `006-bot-turn-signals`: Eyes, check, and failure marks on a triggered
    Agent Zero turn, keeping the existing typing notice.
+6. `007-file-wake-tools`: One generic file in a two-member room wakes
+   Agent Zero, and the tool surface adds `react_to_message`,
+   `edit_message`, `redact_message`, and `send_and_wait`. The recorded
+   tool surface is 29 tools.
 Each increment MUST be independently deployable and testable.
 
 ### X. Spec-Driven Development
@@ -168,10 +172,10 @@ src/
     client.rs          -- matrix-sdk 0.19 client, SQLite store, auto-bootstrap, sync loop
     cache.rs           -- TTL-based client cache
   mcp/
-    server.rs          -- MatrixMcpServer: 21 unified tools + bootstrap_e2ee & get_encryption_status
+    server.rs          -- MatrixMcpServer: 29 tools, including bootstrap_e2ee and get_encryption_status
   bot/                 -- (Stage 2 / 003) Reactive sync dispatcher to Agent Zero /api/api_message
 spec/
-  matrix-mcp-v1-v2.yml -- Unified API contract (21 operational tools + 2 E2EE management tools)
+  matrix-mcp-v1-v2.yml -- Unified API contract (29 tools)
 .specify/
   feature.json         -- Active Spec Kit feature directory pointer
   memory/              -- Constitution and project knowledge
@@ -232,7 +236,7 @@ Compliance review: a change that touches tool contracts, crypto, or the
 implementation. A locked stack version MUST NOT change inside a feature
 spec. That change requires an amendment here first.
 
-**Version**: 2.3.0 | **Ratified**: 2026-05-11 | **Last Amended**: 2026-12-25
+**Version**: 2.4.0 | **Ratified**: 2026-05-11 | **Last Amended**: 2026-12-26
 
 Amendment 2.0.4 (PATCH): tool names in this file now use the registered snake_case names. The runtime names did not change.
 
@@ -241,3 +245,5 @@ Amendment 2.1.0 (MINOR): the tool surface is `21 + 2`. `004-invite-reconciliatio
 Amendment 2.2.0 (MINOR): `005-image-prompt` is on the roadmap. The `21 + 2` tool count and the locked stack table did not change.
 
 Amendment 2.3.0 (MINOR): 006-bot-turn-signals is on the roadmap. The tool count and the locked stack table did not change.
+
+Amendment 2.4.0 (MINOR): 007-file-wake-tools is on the roadmap. The tool surface is 29 tools. The locked stack table did not change.

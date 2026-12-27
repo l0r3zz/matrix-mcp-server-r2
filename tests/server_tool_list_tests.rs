@@ -18,7 +18,7 @@ fn server_info_returns_correct_metadata() {
 }
 
 #[tokio::test]
-async fn the_tool_router_lists_25_tools_including_send_and_download_file() {
+async fn the_tool_router_lists_29_tools_including_send_and_wait() {
     let client = matrix_sdk::Client::builder()
         .homeserver_url("http://127.0.0.1:9")
         .build()
@@ -64,10 +64,14 @@ async fn the_tool_router_lists_25_tools_including_send_and_download_file() {
         context_cap_bytes: 0,
     });
     let names = MatrixMcpServer::new(client, config).registered_tool_names();
-    assert_eq!(names.len(), 25);
+    assert_eq!(names.len(), 29);
     assert!(names.iter().any(|name| name == "send_file"));
     assert!(names.iter().any(|name| name == "download_file"));
     assert!(names.iter().any(|name| name == "list_invitations"));
     assert!(names.iter().any(|name| name == "bootstrap_e2ee"));
     assert!(names.iter().any(|name| name == "get_encryption_status"));
+    assert!(names.iter().any(|name| name == "react_to_message"));
+    assert!(names.iter().any(|name| name == "edit_message"));
+    assert!(names.iter().any(|name| name == "redact_message"));
+    assert!(names.iter().any(|name| name == "send_and_wait"));
 }

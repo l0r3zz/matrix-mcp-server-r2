@@ -132,6 +132,65 @@ pub struct SendMessageInput {
     pub reply_to_event_id: Option<String>,
 }
 
+/// Inputs for `react_to_message`.
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct ReactToMessageInput {
+    #[schemars(description = "Matrix room ID (e.g., !roomid:domain.com)")]
+    #[serde(rename = "roomId")]
+    pub room_id: String,
+    #[schemars(description = "Event ID to react to")]
+    #[serde(rename = "eventId")]
+    pub event_id: String,
+    #[schemars(description = "Emoji reaction key")]
+    pub emoji: String,
+}
+
+/// Inputs for `edit_message`.
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct EditMessageInput {
+    #[schemars(description = "Matrix room ID (e.g., !roomid:domain.com)")]
+    #[serde(rename = "roomId")]
+    pub room_id: String,
+    #[schemars(description = "Event ID of a message this account sent")]
+    #[serde(rename = "eventId")]
+    pub event_id: String,
+    #[schemars(description = "Replacement message text")]
+    #[serde(rename = "newMessage")]
+    pub new_message: String,
+    #[schemars(description = "Type of message: text, html, or emote")]
+    #[serde(rename = "messageType")]
+    pub message_type: Option<String>,
+}
+
+/// Inputs for `redact_message`.
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct RedactMessageInput {
+    #[schemars(description = "Matrix room ID (e.g., !roomid:domain.com)")]
+    #[serde(rename = "roomId")]
+    pub room_id: String,
+    #[schemars(description = "Event ID to redact")]
+    #[serde(rename = "eventId")]
+    pub event_id: String,
+    #[schemars(description = "Optional redaction reason")]
+    pub reason: Option<String>,
+}
+
+/// Inputs for `send_and_wait`.
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct SendAndWaitInput {
+    #[schemars(description = "Matrix room ID (e.g., !roomid:domain.com)")]
+    #[serde(rename = "roomId")]
+    pub room_id: String,
+    #[schemars(description = "The message content to send")]
+    pub message: String,
+    #[schemars(description = "When set, only this sender's later message qualifies")]
+    #[serde(rename = "targetUserId")]
+    pub target_user_id: Option<String>,
+    #[schemars(description = "Seconds to wait for a reply. Default 60. Minimum 1. Maximum 300.")]
+    #[serde(rename = "timeoutSeconds")]
+    pub timeout_seconds: Option<i64>,
+}
+
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
 pub struct SendFileInput {
     #[schemars(description = "Matrix room ID (e.g., !roomid:domain.com)")]
@@ -554,6 +613,25 @@ impl MatrixMcpServer {
             .ok()
             .flatten()
             .is_some_and(|device| device.is_cross_signed_by_owner())
+    }
+
+    async fn refuse_if_encrypted_send_blocked(
+        &self,
+        room: &matrix_sdk::Room,
+    ) -> std::result::Result<bool, CallToolResult> {
+        let encrypted = self.room_is_encrypted(room).await?;
+        if encrypted && !self.e2ee_active() {
+            return Err(err_text(
+                "Error: CryptoNotBootstrappedError: encrypted send requires an active E2EE bootstrap",
+            ));
+        }
+        #[cfg(feature = "e2ee")]
+        if encrypted && !self.this_device_is_cross_signed().await {
+            return Err(err_text(
+                "Error: CryptoNotBootstrappedError: this device is not cross-signed",
+            ));
+        }
+        Ok(encrypted)
     }
 
     async fn room_is_encrypted(
@@ -1584,6 +1662,220 @@ Saved path: {}
             encryption_label(encrypted, None),
             base64_suffix
         )))
+    }
+
+    #[tool(description = "Place one emoji reaction on a Matrix room event")]
+    pub async fn react_to_message(
+        &self,
+        Parameters(input): Parameters<ReactToMessageInput>,
+    ) -> Result<CallToolResult, McpError> {
+        let room = match self.get_room(&input.room_id) {
+            Ok(room) => room,
+            Err(error) => return Ok(error),
+        };
+        if input.emoji.trim().is_empty() {
+            return Ok(err_text("Error: emoji must not be empty"));
+        }
+        let event_id = match ruma::OwnedEventId::try_from(input.event_id.as_str()) {
+            Ok(event_id) => event_id,
+            Err(error) => {
+                return Ok(err_text(format!(
+                    "Error: Invalid event ID '{}': {}",
+                    input.event_id, error
+                )))
+            }
+        };
+        if let Err(error) = self.refuse_if_encrypted_send_blocked(&room).await {
+            return Ok(error);
+        }
+        let content = ruma::events::reaction::ReactionEventContent::new(
+            ruma::events::relation::Annotation::new(event_id, input.emoji.clone()),
+        );
+        match room.send(content).await {
+            Ok(response) => Ok(single_text(format!(
+                "Reaction sent successfully to {}\nEvent ID: {}\nTarget event: {}",
+                self.room_name(&room).await,
+                response.response.event_id,
+                input.event_id
+            ))),
+            Err(error) => Ok(err_text(format!(
+                "Error: Failed to send reaction - {error}"
+            ))),
+        }
+    }
+
+    #[tool(description = "Replace the text of a message this account sent")]
+    pub async fn edit_message(
+        &self,
+        Parameters(input): Parameters<EditMessageInput>,
+    ) -> Result<CallToolResult, McpError> {
+        use matrix_sdk::room::edit::EditedContent;
+        use ruma::events::room::message::{
+            RoomMessageEventContent, RoomMessageEventContentWithoutRelation,
+        };
+        let room = match self.get_room(&input.room_id) {
+            Ok(room) => room,
+            Err(error) => return Ok(error),
+        };
+        let event_id = match ruma::OwnedEventId::try_from(input.event_id.as_str()) {
+            Ok(event_id) => event_id,
+            Err(error) => {
+                return Ok(err_text(format!(
+                    "Error: Invalid event ID '{}': {}",
+                    input.event_id, error
+                )))
+            }
+        };
+        let msg_type = input.message_type.as_deref().unwrap_or("text");
+        if !matches!(msg_type, "text" | "html" | "emote") {
+            return Ok(err_text("Error: messageType must be text, html, or emote"));
+        }
+        if let Err(error) = self.refuse_if_encrypted_send_blocked(&room).await {
+            return Ok(error);
+        }
+        let content = match msg_type {
+            "html" => RoomMessageEventContent::text_html(&input.new_message, &input.new_message),
+            "emote" => RoomMessageEventContent::emote_plain(&input.new_message),
+            _ => RoomMessageEventContent::text_plain(&input.new_message),
+        };
+        let replacement = RoomMessageEventContentWithoutRelation::from(content);
+        let edited = match room
+            .make_edit_event(&event_id, EditedContent::RoomMessage(replacement))
+            .await
+        {
+            Ok(edited) => edited,
+            Err(error) => {
+                return Ok(err_text(format!(
+                    "Error: Failed to edit message {} - {error}",
+                    input.event_id
+                )))
+            }
+        };
+        match room.send(edited).await {
+            Ok(response) => Ok(single_text(format!(
+                "Message edited successfully in {}\nEvent ID: {}\nTarget event: {}",
+                self.room_name(&room).await,
+                response.response.event_id,
+                input.event_id
+            ))),
+            Err(error) => Ok(err_text(format!("Error: Failed to send edit - {error}"))),
+        }
+    }
+
+    #[tool(description = "Redact a Matrix room event this account is allowed to remove")]
+    pub async fn redact_message(
+        &self,
+        Parameters(input): Parameters<RedactMessageInput>,
+    ) -> Result<CallToolResult, McpError> {
+        let room = match self.get_room(&input.room_id) {
+            Ok(room) => room,
+            Err(error) => return Ok(error),
+        };
+        let event_id = match ruma::OwnedEventId::try_from(input.event_id.as_str()) {
+            Ok(event_id) => event_id,
+            Err(error) => {
+                return Ok(err_text(format!(
+                    "Error: Invalid event ID '{}': {}",
+                    input.event_id, error
+                )))
+            }
+        };
+        if let Err(error) = self.refuse_if_encrypted_send_blocked(&room).await {
+            return Ok(error);
+        }
+        match room.redact(&event_id, input.reason.as_deref(), None).await {
+            Ok(response) => Ok(single_text(format!(
+                "Event redacted successfully in {}\nEvent ID: {}\nTarget event: {}",
+                self.room_name(&room).await,
+                response.event_id,
+                input.event_id
+            ))),
+            Err(error) => Ok(err_text(format!(
+                "Error: Failed to redact event {} - {error}",
+                input.event_id
+            ))),
+        }
+    }
+
+    #[tool(
+        description = "Send a text message to a Matrix room and wait for the next qualifying reply"
+    )]
+    pub async fn send_and_wait(
+        &self,
+        Parameters(input): Parameters<SendAndWaitInput>,
+    ) -> Result<CallToolResult, McpError> {
+        use ruma::events::room::message::RoomMessageEventContent;
+        let timeout = match crate::wait::parse_timeout(input.timeout_seconds) {
+            Ok(timeout) => timeout,
+            Err(error) => return Ok(err_text(format!("Error: {error}"))),
+        };
+        let room = match self.get_room(&input.room_id) {
+            Ok(room) => room,
+            Err(error) => return Ok(error),
+        };
+        if let Some(target) = input.target_user_id.as_deref() {
+            if ruma::OwnedUserId::try_from(target).is_err() {
+                return Ok(err_text(format!("Error: Invalid user ID '{target}'")));
+            }
+        }
+        if let Err(error) = self.refuse_if_encrypted_send_blocked(&room).await {
+            return Ok(error);
+        }
+        let mut replies = crate::wait::subscribe();
+        let content = RoomMessageEventContent::text_plain(&input.message);
+        let sent = match room.send(content).await {
+            Ok(response) => response.response.event_id.to_string(),
+            Err(error) => return Ok(err_text(format!("Error: Failed to send message - {error}"))),
+        };
+        let own_user = self
+            .client
+            .user_id()
+            .map(|id| id.to_string())
+            .unwrap_or_default();
+        // The wait loop outlives this call's input borrows.
+        let room_id = input.room_id.clone();
+        // The wait loop needs its own copy of the optional target sender.
+        let target = input.target_user_id.clone();
+        let waited = tokio::time::timeout(timeout, async {
+            loop {
+                match replies.recv().await {
+                    Ok(message) => {
+                        if message.room_id != room_id {
+                            continue;
+                        }
+                        if message.event_id == sent {
+                            continue;
+                        }
+                        if message.sender == own_user {
+                            continue;
+                        }
+                        if let Some(target) = target.as_deref() {
+                            if message.sender != target {
+                                continue;
+                            }
+                        }
+                        return Some(message);
+                    }
+                    Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => continue,
+                    Err(tokio::sync::broadcast::error::RecvError::Closed) => return None,
+                }
+            }
+        })
+        .await;
+        match waited {
+            Ok(Some(reply)) => Ok(single_text(format!(
+                "Reply received in {}\nSender: {}\nEvent ID: {}\nBody: {}\nSent event ID: {}",
+                self.room_name(&room).await,
+                reply.sender,
+                reply.event_id,
+                reply.body,
+                sent
+            ))),
+            Ok(None) | Err(_) => Ok(err_text(format!(
+                "Error: Timed out waiting for a reply in {}. The sent message remains. Event ID: {sent}",
+                input.room_id
+            ))),
+        }
     }
 
     #[tool(

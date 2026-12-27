@@ -24,6 +24,8 @@ pub struct Incoming<'a> {
     pub decrypt_error: Option<&'a str>,
     /// Raw `m.image` content JSON. Absent on every other event.
     pub image_content: Option<&'a str>,
+    /// Raw `m.file` content JSON. Absent on every other event.
+    pub file_content: Option<&'a str>,
     /// `true` when the content was sent by this dispatcher.
     pub from_agent: bool,
 }
@@ -49,6 +51,11 @@ pub enum Decision {
     ImagePrompt {
         caption: String,
     },
+    /// One `m.file` in a two-member room. `caption` may be empty or the file name.
+    /// A file prompt is never a fast reply.
+    FilePrompt {
+        caption: String,
+    },
 }
 
 impl Decision {
@@ -64,7 +71,8 @@ impl Decision {
             | Decision::UnableToDecrypt { .. }
             | Decision::NoTrigger
             | Decision::Dispatch(_)
-            | Decision::ImagePrompt { .. } => None,
+            | Decision::ImagePrompt { .. }
+            | Decision::FilePrompt { .. } => None,
         }
     }
 
@@ -76,7 +84,10 @@ impl Decision {
     /// Agent Zero work is claimed only after the reply is posted.
     /// A timed-out turn must not become a permanent duplicate.
     pub fn claim_after_reply(&self) -> bool {
-        matches!(self, Decision::Dispatch(_) | Decision::ImagePrompt { .. })
+        matches!(
+            self,
+            Decision::Dispatch(_) | Decision::ImagePrompt { .. } | Decision::FilePrompt { .. }
+        )
     }
 }
 
@@ -247,6 +258,13 @@ pub fn classify(
         };
         return Decision::ImagePrompt { caption: remainder };
     }
+    if event.is_room_message && event.msgtype == Some("m.file") {
+        if direct && !event.from_agent {
+            let caption = event.body.unwrap_or("").trim().to_string();
+            return Decision::FilePrompt { caption };
+        }
+        return Decision::DropNotText;
+    }
     if !event.is_room_message || event.msgtype != Some("m.text") {
         return Decision::DropNotText;
     }
@@ -290,6 +308,7 @@ mod tests {
             body: Some(body),
             decrypt_error: None,
             image_content: None,
+            file_content: None,
             from_agent: false,
         }
     }
@@ -406,6 +425,11 @@ mod tests {
             caption: String::new(),
         };
         assert!(image.claim_after_reply());
+        let file = Decision::FilePrompt {
+            caption: String::new(),
+        };
+        assert!(file.claim_after_reply());
+        assert!(file.reply_body().is_none());
         assert!(!Decision::FastReply("PONG".to_string()).claim_after_reply());
         assert!(!Decision::DropDuplicate.claim_after_reply());
     }
@@ -457,6 +481,7 @@ mod tests {
             body: None,
             decrypt_error: Some("missing_key"),
             image_content: None,
+            file_content: None,
             from_agent: false,
         };
         let decision = classify(
@@ -618,6 +643,84 @@ mod tests {
     }
 
     #[test]
+    fn a_two_member_file_is_a_file_prompt_including_an_empty_body() {
+        for body in ["", "notes.pdf", "please read this"] {
+            let event = image(body, "m.file");
+            assert_eq!(
+                classify(
+                    &event,
+                    SESSION,
+                    &prefixes(SESSION, ""),
+                    IDENTITY,
+                    &[],
+                    1_000_000,
+                    true
+                ),
+                Decision::FilePrompt {
+                    caption: body.to_string()
+                },
+                "{body:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_file_in_a_larger_room_stays_dropped_even_when_the_caption_addresses_the_agent() {
+        let event = image("agent0-5: look", "m.file");
+        assert_eq!(
+            classify(
+                &event,
+                SESSION,
+                &prefixes(SESSION, ""),
+                IDENTITY,
+                &[],
+                1_000_000,
+                false
+            ),
+            Decision::DropNotText
+        );
+    }
+
+    #[test]
+    fn audio_and_video_stay_dropped_in_a_two_member_room() {
+        for msgtype in ["m.video", "m.audio"] {
+            let event = image("clip", msgtype);
+            assert_eq!(
+                classify(
+                    &event,
+                    SESSION,
+                    &prefixes(SESSION, ""),
+                    IDENTITY,
+                    &[],
+                    1_000_000,
+                    true
+                ),
+                Decision::DropNotText,
+                "{msgtype}"
+            );
+        }
+    }
+
+    #[test]
+    fn an_image_stays_on_the_image_path_in_a_two_member_room() {
+        let event = image("photo.png", "m.image");
+        assert_eq!(
+            classify(
+                &event,
+                SESSION,
+                &prefixes(SESSION, ""),
+                IDENTITY,
+                &[],
+                1_000_000,
+                true
+            ),
+            Decision::ImagePrompt {
+                caption: "photo.png".to_string()
+            }
+        );
+    }
+
+    #[test]
     fn an_image_that_failed_to_decrypt_stays_unable_to_decrypt() {
         let event = Incoming {
             event_id: "$secret",
@@ -628,6 +731,7 @@ mod tests {
             body: Some("agent0-5: look"),
             decrypt_error: Some("missing_key"),
             image_content: None,
+            file_content: None,
             from_agent: false,
         };
         match classify(

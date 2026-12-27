@@ -28,6 +28,15 @@ pub struct ImageAttachment {
     pub base64: String,
 }
 
+/// One generic file on an evaluator POST. `base64` is standard base64 with padding.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FileAttachment {
+    /// Safe file name shown to Agent Zero.
+    pub filename: String,
+    /// Standard base64 of the file bytes. Not logged.
+    pub base64: String,
+}
+
 /// Inputs for one question. `state_dir` holds `.a0-api-key` and `room_contexts.json`.
 pub struct AgentZeroTurn {
     pub api_url: String,
@@ -39,6 +48,8 @@ pub struct AgentZeroTurn {
     pub user_id: String,
     /// Present only when one image is ready. Omitted from the JSON when absent.
     pub image: Option<ImageAttachment>,
+    /// Present only when one generic file is ready. Omitted from the JSON when absent.
+    pub file: Option<FileAttachment>,
 }
 
 /// Reply text from a successful POST, before HTML rendering.
@@ -95,6 +106,7 @@ pub(crate) async fn ask(
         &message,
         context_id,
         turn.image.as_ref(),
+        turn.file.as_ref(),
     )
     .await?;
     if !context_id.is_empty() && response.status().as_u16() == 404 {
@@ -110,6 +122,7 @@ pub(crate) async fn ask(
                 &message,
                 "",
                 turn.image.as_ref(),
+                turn.file.as_ref(),
             )
             .await?;
             return parse_success(response).await;
@@ -129,6 +142,7 @@ pub(crate) async fn ask(
             &message,
             context_id,
             turn.image.as_ref(),
+            turn.file.as_ref(),
         )
         .await?;
         if response.status().as_u16() == 401 {
@@ -223,11 +237,12 @@ fn read_key(dir: &Path) -> Option<String> {
     }
 }
 
-/// JSON body for one evaluator POST. `attachments` is omitted when `image` is absent.
+/// JSON body for one evaluator POST. `attachments` is omitted when neither attachment is present.
 pub(crate) fn request_body(
     message: &str,
     context_id: &str,
     image: Option<&ImageAttachment>,
+    file: Option<&FileAttachment>,
 ) -> serde_json::Value {
     let mut body = serde_json::json!({
         "message": message,
@@ -240,8 +255,40 @@ pub(crate) fn request_body(
                 "base64": image.base64,
             }
         ]);
+    } else if let Some(file) = file {
+        body["attachments"] = serde_json::json!([
+            {
+                "filename": file.filename,
+                "base64": file.base64,
+            }
+        ]);
     }
     body
+}
+
+/// One file attachment for `bytes`. The filename is the sanitized original name.
+pub(crate) fn file_attachment(filename: &str, bytes: &[u8]) -> FileAttachment {
+    FileAttachment {
+        filename: safe_file_name(filename),
+        base64: base64::Engine::encode(&base64::engine::general_purpose::STANDARD, bytes),
+    }
+}
+
+fn safe_file_name(filename: &str) -> String {
+    let trimmed = filename.trim();
+    let base = std::path::Path::new(trimmed)
+        .file_name()
+        .and_then(|name| name.to_str())
+        .unwrap_or(trimmed);
+    let safe: String = base
+        .chars()
+        .filter(|character| !character.is_control() && *character != '/' && *character != '\\')
+        .collect();
+    if safe.trim().is_empty() {
+        "file".to_string()
+    } else {
+        safe
+    }
 }
 
 /// One attachment for `bytes`. The filename is `image-<safe-id>.<ext>`.
@@ -283,8 +330,9 @@ async fn post(
     message: &str,
     context_id: &str,
     image: Option<&ImageAttachment>,
+    file: Option<&FileAttachment>,
 ) -> Result<matrix_sdk::reqwest::Response, AgentZeroError> {
-    let body = serde_json::to_vec(&request_body(message, context_id, image))
+    let body = serde_json::to_vec(&request_body(message, context_id, image, file))
         .map_err(|_| AgentZeroError::AgentZeroUnavailable)?;
     client
         .post(url)
@@ -377,7 +425,7 @@ mod tests {
 
     #[test]
     fn a_text_turn_omits_attachments() {
-        let body = request_body("hello", "ctx-1", None);
+        let body = request_body("hello", "ctx-1", None, None);
         assert_eq!(body["message"], "hello");
         assert_eq!(body["context_id"], "ctx-1");
         assert!(body.get("attachments").is_none());
@@ -397,11 +445,23 @@ mod tests {
         );
         assert!(!message.is_empty());
         assert!(!message.contains(&image.base64));
-        let body = request_body(&message, "", Some(&image));
+        let body = request_body(&message, "", Some(&image), None);
         let attachments = body["attachments"].as_array().expect("attachments");
         assert_eq!(attachments.len(), 1);
         assert_eq!(attachments[0]["filename"], "image-evt_1.png");
         assert_eq!(attachments[0]["base64"], "cG5nLWJ5dGVz");
+    }
+
+    #[test]
+    fn a_file_turn_has_one_attachment() {
+        let file = file_attachment("notes.pdf", b"pdf-bytes");
+        assert_eq!(file.filename, "notes.pdf");
+        assert_eq!(file.base64, "cGRmLWJ5dGVz");
+        let body = request_body("Saved file: /tmp/notes.pdf", "", None, Some(&file));
+        let attachments = body["attachments"].as_array().expect("attachments");
+        assert_eq!(attachments.len(), 1);
+        assert_eq!(attachments[0]["filename"], "notes.pdf");
+        assert_eq!(attachments[0]["base64"], "cGRmLWJ5dGVz");
     }
 
     #[test]
