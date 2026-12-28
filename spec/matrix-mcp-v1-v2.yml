@@ -205,6 +205,22 @@ apis:
           - An empty replyToEventId, a missing event, an event from another room, or an unable-to-decrypt target returns an error and sends no message.
           - A redacted target that the room still knows is sent if the homeserver accepts it. If the homeserver refuses, the call returns an error and sends no message.
 
+      get_room_info:
+        name: get_room_info
+        summary: Report room name, alias, topic, member count, encryption, join rule, history visibility, and power levels.
+        request:
+          type: object
+          required: ["roomId"]
+          properties:
+            roomId: { $ref: "#/concepts/RoomId" }
+        hints:
+          readOnlyHint: true
+          destructiveHint: false
+          idempotentHint: true
+        error_behavior:
+          - A missing room returns an error.
+          - A missing join rule, history visibility, or power-level event prints unknown.
+
       get_room_messages:
         name: get_room_messages
         summary: Retrieve recent messages from a Matrix room (automatically decrypting encrypted events when keys are present and marking undecryptable events).

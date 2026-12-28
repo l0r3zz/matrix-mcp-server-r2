@@ -11,7 +11,7 @@
 
 ## 10-Second Quick Start (Prebuilt Docker Image or Binary)
 
-No Rust toolchain required — pull the prebuilt E2EE image from GHCR (or download the `x86_64-unknown-linux-gnu` binary from [GitHub Releases](https://github.com/l0r3zz/matrix-mcp-server-r2/releases)). The published `v0.5.0` image is the 25-tool freeze. Build this branch to run the 32-tool surface.
+No Rust toolchain required — pull the prebuilt E2EE image from GHCR (or download the `x86_64-unknown-linux-gnu` binary from [GitHub Releases](https://github.com/l0r3zz/matrix-mcp-server-r2/releases)). This line is `v0.5.0` with **32 tools**. The currently published `v0.5.0` tag still points at the earlier 25-tool freeze until that tag is moved onto this release.
 
 ```bash
 docker run --rm -p 3000:3000 \
@@ -42,9 +42,9 @@ Connect any MCP client (Claude Code, Cursor, Windsurf, Zed, etc.) to `http://loc
 ## Current v0.5 line
 
 `Cargo.toml` version is `0.5.0`. This line registers **32 tools**.
-The published tag `v0.5.0` and image `ghcr.io/l0r3zz/matrix-mcp-server-r2:v0.5.0` are the earlier 25-tool freeze. Pull the published image only when you want that freeze. Build this branch, or wait for the next published tag, to run the 32-tool surface.
+After `release/v0.5` merges to `main`, the GitHub release is listed as `v0.5.0`. The currently published `v0.5.0` tag still points at the earlier 25-tool freeze until that tag is moved onto the merge commit.
 
-### What is New on `008-reply-read-tools`
+### What is New in `v0.5.0`
 - **Real replies**: `send_message` accepts optional `replyToEventId`. When it is set, the sent message carries `m.in_reply_to` for that event. An omitted value still sends a plain message. An empty value, a missing event, an event from another room, or an unable-to-decrypt target returns an error and sends no message.
 - **Three new tools (`29` to `32`)**:
   - `get_reactions` (`roomId`, `eventId`) reads the reactions already on one event, including emoji and sender. An event with no reactions returns an empty list.
@@ -53,8 +53,6 @@ The published tag `v0.5.0` and image `ghcr.io/l0r3zz/matrix-mcp-server-r2:v0.5.0
 - **Richer `get_room_info`**: The same tool still returns name, room id, alias, topic, member count, and encryption. It now also returns join rule, history visibility, this account's power level, the room defaults, and the invite, kick, ban, and redact thresholds. Missing state prints `unknown`.
 - **MCP tool annotations**: Every tool carries `readOnlyHint`, `destructiveHint`, and `idempotentHint`. `get_reactions` is read-only and safe to repeat. `mark_read` is safe to repeat. `send_message` is not safe to repeat. `redact_message`, `leave_room`, and `reject_invite` are destructive.
 - **Unread slice on `get_notification_counts`**: A call with `roomFilter` still returns the unread count. It also returns the messages after this account's `m.fully_read` marker. If there is no marker, it returns the latest messages up to `limit` (default 20). This account's own messages stay out of the slice. The call does not mark the room read. A call with no `roomFilter` still returns counts only.
-
-### What is New on the v0.5 line
 - **Two-member file wake (`BOT_ENABLED=true`)**: One generic `m.file` in a room with exactly two joined members wakes Agent Zero, including a bare drop with no caption. The file is downloaded, saved under `MATRIX_DOWNLOAD_DIR` (default `/a0/usr/workdir/downloads`), and attached as `{filename, base64}`. The saved path is in the prompt. A caption is the prompt text. `MODEL_ACCEPTS_IMAGES` does not gate a generic file. The size limit stays 10 MB (`10_485_760` bytes). A larger room stays quiet. `m.audio` and `m.video` stay ignored. An image keeps the existing image path.
 - **Four tools from 007**:
   - `react_to_message` (`roomId`, `eventId`, `emoji`) places one reaction.
@@ -62,10 +60,6 @@ The published tag `v0.5.0` and image `ghcr.io/l0r3zz/matrix-mcp-server-r2:v0.5.0
   - `redact_message` (`roomId`, `eventId`, `reason?`) redacts an event this account is allowed to remove.
   - `send_and_wait` (`roomId`, `message`, `targetUserId?`, `timeoutSeconds?`) sends one message and waits for the next qualifying reply. Default wait is 60 seconds. Minimum 1. Maximum 300.
 - **Bot turn signals (`BOT_ENABLED=true`)**: A triggered Agent Zero turn keeps the existing typing notice and places one `👀` on the triggering message. A posted model answer places one `✅` and leaves `👀` in place. A started turn that posts no model answer places one `❌`. Fast commands, untriggered messages, and image refusals before evaluation get no mark.
-
-### What is New in tagged `v0.5.0`
-- Bot turn signals, as above.
-- The tagged tool surface is 25 tools.
 
 ### File wake refusals (`BOT_ENABLED=true`)
 
@@ -95,9 +89,9 @@ A trusted invite whose first join returns HTTP 403 because the user is not invit
 | 3 | v2 Implementation -- E2EE | Done (v0.2.0; gates T014 and T016 passed on agent0-5) |
 | 4 | Integration testing & deployment | Done (v0.4.0) |
 | 5 | E2EE file upload/download (`send_file`, `download_file`) & Room v12 routing | Done (v0.4.1) |
-| 6 | Bot turn signals (`👀`, `✅`, `❌`) on a triggered Agent Zero turn | Done (tagged v0.5.0) |
-| 7 | Two-member file wake and four room tools (`react_to_message`, `edit_message`, `redact_message`, `send_and_wait`) | Done on the v0.5 line (29 tools) |
-| 8 | Real replies, `get_reactions`, `mark_read`, `reject_invite`, tool annotations, richer `get_room_info`, and an unread slice on `get_notification_counts` | Done on the v0.5 line (32 tools) |
+| 6 | Bot turn signals (`👀`, `✅`, `❌`) on a triggered Agent Zero turn | Done (v0.5.0) |
+| 7 | Two-member file wake and four room tools (`react_to_message`, `edit_message`, `redact_message`, `send_and_wait`) | Done (v0.5.0, 29 tools) |
+| 8 | Real replies, `get_reactions`, `mark_read`, `reject_invite`, tool annotations, richer `get_room_info`, and an unread slice on `get_notification_counts` | Done (v0.5.0, 32 tools) |
 
 ## Upgrading
 
@@ -109,7 +103,7 @@ A trusted invite whose first join returns HTTP 403 because the user is not invit
 | v0.2.x with the separate Matrix bot still running | Agent-Matrix v0.93 integrated-bot upgrade, then [`docs/upgrade-to-v0.4.0.md`](docs/upgrade-to-v0.4.0.md) |
 | v0.1.x on Agent-Matrix v0.91 | [`docs/upgrade-to-v0.2.0.md`](docs/upgrade-to-v0.2.0.md), then the v0.93 upgrade, then the v0.4.0 guide |
 
-v0.5 keeps the existing Matrix device and crypto store. Restart only `run_mcp`. Leave `run_bot` stopped. This README describes the 32-tool surface. The published `v0.5.0` image is still the 25-tool freeze.
+v0.5 keeps the existing Matrix device and crypto store. Restart only `run_mcp`. Leave `run_bot` stopped. This README describes the 32-tool `v0.5.0` surface.
 
 ## Why Rust?
 
