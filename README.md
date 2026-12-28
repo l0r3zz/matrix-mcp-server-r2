@@ -11,7 +11,7 @@
 
 ## 10-Second Quick Start (Prebuilt Docker Image or Binary)
 
-No Rust toolchain required — pull the prebuilt E2EE image from GHCR (or download the `x86_64-unknown-linux-gnu` binary from [GitHub Releases](https://github.com/l0r3zz/matrix-mcp-server-r2/releases)). This line is `v0.5.0` with **32 tools**. The currently published `v0.5.0` tag still points at the earlier 25-tool freeze until that tag is moved onto this release.
+No Rust toolchain required — pull the prebuilt E2EE image from GHCR (or download the `x86_64-unknown-linux-gnu` binary from [GitHub Releases](https://github.com/l0r3zz/matrix-mcp-server-r2/releases)). The published `v0.5.0` image is the 32-tool release.
 
 ```bash
 docker run --rm -p 3000:3000 \
@@ -42,7 +42,7 @@ Connect any MCP client (Claude Code, Cursor, Windsurf, Zed, etc.) to `http://loc
 ## Current v0.5 line
 
 `Cargo.toml` version is `0.5.0`. This line registers **32 tools**.
-After `release/v0.5` merges to `main`, the GitHub release is listed as `v0.5.0`. The currently published `v0.5.0` tag still points at the earlier 25-tool freeze until that tag is moved onto the merge commit.
+The published tag `v0.5.0` and image `ghcr.io/l0r3zz/matrix-mcp-server-r2:v0.5.0` are the 32-tool release.
 
 ### What is New in `v0.5.0`
 - **Real replies**: `send_message` accepts optional `replyToEventId`. When it is set, the sent message carries `m.in_reply_to` for that event. An omitted value still sends a plain message. An empty value, a missing event, an event from another room, or an unable-to-decrypt target returns an error and sends no message.
