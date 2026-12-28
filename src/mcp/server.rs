@@ -286,6 +286,28 @@ pub struct LeaveRoomInput {
     pub reason: Option<String>,
 }
 
+/// Inputs for `get_reactions`.
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct GetReactionsInput {
+    #[schemars(description = "Matrix room ID (e.g., !roomid:domain.com)")]
+    #[serde(rename = "roomId")]
+    pub room_id: String,
+    #[schemars(description = "Event ID whose reactions to read")]
+    #[serde(rename = "eventId")]
+    pub event_id: String,
+}
+
+/// Inputs for `mark_read`.
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct MarkReadInput {
+    #[schemars(description = "Matrix room ID (e.g., !roomid:domain.com)")]
+    #[serde(rename = "roomId")]
+    pub room_id: String,
+    #[schemars(description = "Event ID to mark as read through")]
+    #[serde(rename = "eventId")]
+    pub event_id: String,
+}
+
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
 pub struct InviteUserInput {
     #[schemars(description = "Matrix room ID (e.g., !roomid:domain.com)")]
@@ -381,11 +403,59 @@ impl MatrixMcpServer {
             .collect()
     }
 
+    /// Tool metadata registered by the tool router, including MCP hints.
+    #[allow(dead_code)] // `tests/server_tool_list_tests.rs` reads the library copy.
+    pub fn registered_tools(&self) -> Vec<rmcp::model::Tool> {
+        self.tool_router.list_all()
+    }
+
     /// Use the process invite registry. The default registry is empty and inactive.
     pub fn with_invites(mut self, registry: Arc<crate::bot::invites::InviteRegistry>) -> Self {
         // The server and the reconciler share one registry.
         self.invites = registry;
         self
+    }
+
+    /// Parse `eventId`, fetch the event, and refuse a missing or unable-to-decrypt target.
+    async fn fetch_readable_event(
+        &self,
+        room: &matrix_sdk::Room,
+        event_id: &str,
+    ) -> std::result::Result<matrix_sdk::deserialized_responses::TimelineEvent, CallToolResult>
+    {
+        use matrix_sdk::deserialized_responses::TimelineEventKind;
+        let owned_id = ruma::OwnedEventId::try_from(event_id)
+            .map_err(|error| err_text(format!("Error: Invalid event ID '{event_id}': {error}")))?;
+        let event = room.event(&owned_id, None).await.map_err(|error| {
+            err_text(format!("Error: Failed to fetch event {event_id} - {error}"))
+        })?;
+        if let TimelineEventKind::UnableToDecrypt { utd_info, .. } = &event.kind {
+            return Err(err_text(format!(
+                "Error: Event {event_id} could not be decrypted ({})",
+                utd_reason_token(&utd_info.reason)
+            )));
+        }
+        let event_type = event.kind.raw().get_field::<String>("type").ok().flatten();
+        if event_type.as_deref() == Some("m.room.encrypted") {
+            return Err(err_text(format!(
+                "Error: Event {event_id} could not be decrypted (missing_key)"
+            )));
+        }
+        if let Some(room_id) = event
+            .kind
+            .raw()
+            .get_field::<String>("room_id")
+            .ok()
+            .flatten()
+        {
+            if room_id != room.room_id().as_str() {
+                return Err(err_text(format!(
+                    "Error: Event {event_id} is not in room {}",
+                    room.room_id()
+                )));
+            }
+        }
+        Ok(event)
     }
 
     fn get_room(&self, room_id: &str) -> std::result::Result<matrix_sdk::Room, CallToolResult> {
@@ -747,7 +817,12 @@ fn apply_encryption_plan(
 #[tool_router]
 impl MatrixMcpServer {
     #[tool(
-        description = "Get a list of all Matrix rooms the user has joined, including room names, IDs, and basic information"
+        description = "Get a list of all Matrix rooms the user has joined, including room names, IDs, and basic information",
+        annotations(
+            read_only_hint = true,
+            destructive_hint = false,
+            idempotent_hint = true
+        )
     )]
     pub async fn list_joined_rooms(&self) -> Result<CallToolResult, McpError> {
         let rooms = self.client.joined_rooms();
@@ -768,7 +843,12 @@ impl MatrixMcpServer {
     }
 
     #[tool(
-        description = "List pending Matrix room invitations, including the inviter, trust, and the last join error"
+        description = "List pending Matrix room invitations, including the inviter, trust, and the last join error",
+        annotations(
+            read_only_hint = true,
+            destructive_hint = false,
+            idempotent_hint = true
+        )
     )]
     pub async fn list_invitations(&self) -> Result<CallToolResult, McpError> {
         let snapshot = self.invites.snapshot().await;
@@ -812,7 +892,12 @@ impl MatrixMcpServer {
     }
 
     #[tool(
-        description = "Get detailed information about a Matrix room including name, topic, settings, and member count"
+        description = "Get detailed information about a Matrix room including name, topic, settings, and member count",
+        annotations(
+            read_only_hint = true,
+            destructive_hint = false,
+            idempotent_hint = true
+        )
     )]
     pub async fn get_room_info(
         &self,
@@ -841,7 +926,12 @@ impl MatrixMcpServer {
     }
 
     #[tool(
-        description = "List all members currently joined to a Matrix room with their display names and user IDs"
+        description = "List all members currently joined to a Matrix room with their display names and user IDs",
+        annotations(
+            read_only_hint = true,
+            destructive_hint = false,
+            idempotent_hint = true
+        )
     )]
     pub async fn get_room_members(
         &self,
@@ -879,7 +969,14 @@ impl MatrixMcpServer {
         Ok(text_result(texts))
     }
 
-    #[tool(description = "Retrieve recent messages from a specific Matrix room")]
+    #[tool(
+        description = "Retrieve recent messages from a specific Matrix room",
+        annotations(
+            read_only_hint = true,
+            destructive_hint = false,
+            idempotent_hint = true
+        )
+    )]
     pub async fn get_room_messages(
         &self,
         Parameters(input): Parameters<GetRoomMessagesInput>,
@@ -914,7 +1011,14 @@ impl MatrixMcpServer {
         Ok(text_result(texts))
     }
 
-    #[tool(description = "Retrieve messages from a Matrix room within a specific date range")]
+    #[tool(
+        description = "Retrieve messages from a Matrix room within a specific date range",
+        annotations(
+            read_only_hint = true,
+            destructive_hint = false,
+            idempotent_hint = true
+        )
+    )]
     pub async fn get_messages_by_date(
         &self,
         Parameters(input): Parameters<GetMessagesByDateInput>,
@@ -956,7 +1060,14 @@ impl MatrixMcpServer {
         Ok(text_result(filtered))
     }
 
-    #[tool(description = "Find the most active users in a Matrix room based on message count")]
+    #[tool(
+        description = "Find the most active users in a Matrix room based on message count",
+        annotations(
+            read_only_hint = true,
+            destructive_hint = false,
+            idempotent_hint = true
+        )
+    )]
     pub async fn identify_active_users(
         &self,
         Parameters(input): Parameters<IdentifyActiveUsersInput>,
@@ -998,7 +1109,14 @@ impl MatrixMcpServer {
         ))
     }
 
-    #[tool(description = "Get profile information for a specific Matrix user")]
+    #[tool(
+        description = "Get profile information for a specific Matrix user",
+        annotations(
+            read_only_hint = true,
+            destructive_hint = false,
+            idempotent_hint = true
+        )
+    )]
     pub async fn get_user_profile(
         &self,
         Parameters(input): Parameters<TargetUserIdInput>,
@@ -1058,7 +1176,12 @@ impl MatrixMcpServer {
     }
 
     #[tool(
-        description = "Get your own profile information including display name, avatar, and device list"
+        description = "Get your own profile information including display name, avatar, and device list",
+        annotations(
+            read_only_hint = true,
+            destructive_hint = false,
+            idempotent_hint = true
+        )
     )]
     pub async fn get_my_profile(&self) -> Result<CallToolResult, McpError> {
         let user_id = self
@@ -1095,7 +1218,14 @@ impl MatrixMcpServer {
         )))
     }
 
-    #[tool(description = "List all users known to the Matrix client")]
+    #[tool(
+        description = "List all users known to the Matrix client",
+        annotations(
+            read_only_hint = true,
+            destructive_hint = false,
+            idempotent_hint = true
+        )
+    )]
     pub async fn get_all_users(&self) -> Result<CallToolResult, McpError> {
         let mut seen = std::collections::HashSet::new();
         let mut texts = Vec::new();
@@ -1119,7 +1249,14 @@ impl MatrixMcpServer {
         Ok(text_result(texts))
     }
 
-    #[tool(description = "Search for public Matrix rooms that you can join")]
+    #[tool(
+        description = "Search for public Matrix rooms that you can join",
+        annotations(
+            read_only_hint = true,
+            destructive_hint = false,
+            idempotent_hint = true
+        )
+    )]
     pub async fn search_public_rooms(
         &self,
         Parameters(input): Parameters<SearchPublicRoomsInput>,
@@ -1184,7 +1321,14 @@ impl MatrixMcpServer {
         Ok(text_result(texts))
     }
 
-    #[tool(description = "Get unread message counts and notification status for Matrix rooms")]
+    #[tool(
+        description = "Get unread message counts and notification status for Matrix rooms",
+        annotations(
+            read_only_hint = true,
+            destructive_hint = false,
+            idempotent_hint = true
+        )
+    )]
     pub async fn get_notification_counts(
         &self,
         Parameters(input): Parameters<GetNotificationCountsInput>,
@@ -1239,7 +1383,14 @@ impl MatrixMcpServer {
         Ok(text_result(texts))
     }
 
-    #[tool(description = "List all direct message conversations with their recent activity")]
+    #[tool(
+        description = "List all direct message conversations with their recent activity",
+        annotations(
+            read_only_hint = true,
+            destructive_hint = false,
+            idempotent_hint = true
+        )
+    )]
     pub async fn get_direct_messages(
         &self,
         Parameters(input): Parameters<GetDirectMessagesInput>,
@@ -1301,7 +1452,12 @@ impl MatrixMcpServer {
     // ---- Tier 1 ----
 
     #[tool(
-        description = "Send a text message to a Matrix room, with support for plain text, HTML, and emotes"
+        description = "Send a text message to a Matrix room, with support for plain text, HTML, and emotes",
+        annotations(
+            read_only_hint = false,
+            destructive_hint = false,
+            idempotent_hint = false
+        )
     )]
     pub async fn send_message(
         &self,
@@ -1333,6 +1489,53 @@ impl MatrixMcpServer {
                 "Error: CryptoNotBootstrappedError: this device is not cross-signed",
             ));
         }
+        let content = if let Some(reply_to) = input.reply_to_event_id.as_deref() {
+            if reply_to.trim().is_empty() {
+                return Ok(err_text("Error: replyToEventId must not be empty"));
+            }
+            if let Err(error) = self.fetch_readable_event(&room, reply_to).await {
+                return Ok(error);
+            }
+            let owned_id = match ruma::OwnedEventId::try_from(reply_to) {
+                Ok(id) => id,
+                Err(error) => {
+                    return Ok(err_text(format!(
+                        "Error: Invalid event ID '{reply_to}': {error}"
+                    )))
+                }
+            };
+            use ruma::events::room::message::{
+                AddMentions, RoomMessageEventContentWithoutRelation,
+            };
+            let without_relation = match msg_type {
+                "html" => RoomMessageEventContentWithoutRelation::text_html(
+                    &input.message,
+                    &input.message,
+                ),
+                "emote" => RoomMessageEventContentWithoutRelation::emote_plain(&input.message),
+                _ => RoomMessageEventContentWithoutRelation::text_plain(&input.message),
+            };
+            match room
+                .make_reply_event(
+                    without_relation,
+                    matrix_sdk::room::reply::Reply {
+                        event_id: owned_id,
+                        enforce_thread: matrix_sdk::room::reply::EnforceThread::Unthreaded,
+                        add_mentions: AddMentions::Yes,
+                    },
+                )
+                .await
+            {
+                Ok(reply_content) => reply_content,
+                Err(error) => {
+                    return Ok(err_text(format!(
+                        "Error: Failed to build reply to {reply_to} - {error}"
+                    )))
+                }
+            }
+        } else {
+            content
+        };
         let resp = match room.send(content).await {
             Ok(r) => r,
             Err(e) => return Ok(err_text(format!("Error: Failed to send message - {}", e))),
@@ -1352,7 +1555,12 @@ impl MatrixMcpServer {
     }
 
     #[tool(
-        description = "Send a file to a Matrix room. Uploads the file and posts a downloadable event"
+        description = "Send a file to a Matrix room. Uploads the file and posts a downloadable event",
+        annotations(
+            read_only_hint = false,
+            destructive_hint = false,
+            idempotent_hint = false
+        )
     )]
     pub async fn send_file(
         &self,
@@ -1442,7 +1650,12 @@ Content type: {}
     }
 
     #[tool(
-        description = "Download a file or media attachment from a Matrix room event to disk and optionally return base64 content"
+        description = "Download a file or media attachment from a Matrix room event to disk and optionally return base64 content",
+        annotations(
+            read_only_hint = true,
+            destructive_hint = false,
+            idempotent_hint = true
+        )
     )]
     pub async fn download_file(
         &self,
@@ -1664,7 +1877,187 @@ Saved path: {}
         )))
     }
 
-    #[tool(description = "Place one emoji reaction on a Matrix room event")]
+    #[tool(
+        description = "Read the reactions already on one Matrix room event",
+        annotations(
+            read_only_hint = true,
+            destructive_hint = false,
+            idempotent_hint = true
+        )
+    )]
+    pub async fn get_reactions(
+        &self,
+        Parameters(input): Parameters<GetReactionsInput>,
+    ) -> Result<CallToolResult, McpError> {
+        use matrix_sdk::deserialized_responses::TimelineEventKind;
+        use matrix_sdk::room::{IncludeRelations, RelationsOptions};
+        use ruma::events::relation::RelationType;
+        use ruma::events::TimelineEventType;
+
+        let room = match self.get_room(&input.room_id) {
+            Ok(room) => room,
+            Err(error) => return Ok(error),
+        };
+        if let Err(error) = self.fetch_readable_event(&room, &input.event_id).await {
+            return Ok(error);
+        }
+        let owned_id = match ruma::OwnedEventId::try_from(input.event_id.as_str()) {
+            Ok(id) => id,
+            Err(error) => {
+                return Ok(err_text(format!(
+                    "Error: Invalid event ID '{}': {error}",
+                    input.event_id
+                )))
+            }
+        };
+        let mut from = None;
+        let mut reactions = Vec::new();
+        loop {
+            let options = RelationsOptions {
+                // Each page needs its own copy of the pagination token.
+                from: from.clone(),
+                include_relations: IncludeRelations::RelationsOfTypeAndEventType(
+                    RelationType::Annotation,
+                    TimelineEventType::Reaction,
+                ),
+                ..Default::default()
+            };
+            // relations() takes ownership of the event id on every page.
+            let page = match room.relations(owned_id.clone(), options).await {
+                Ok(page) => page,
+                Err(error) => {
+                    return Ok(err_text(format!(
+                        "Error: Failed to read reactions for {} - {error}",
+                        input.event_id
+                    )))
+                }
+            };
+            for event in page.chunk {
+                if matches!(event.kind, TimelineEventKind::UnableToDecrypt { .. }) {
+                    continue;
+                }
+                let raw = event.kind.raw();
+                let event_type = raw.get_field::<String>("type").ok().flatten();
+                if event_type.as_deref() == Some("m.room.encrypted") {
+                    continue;
+                }
+                if event_type.as_deref() != Some("m.reaction") {
+                    continue;
+                }
+                let sender = match raw.get_field::<String>("sender").ok().flatten() {
+                    Some(sender) if !sender.is_empty() => sender,
+                    _ => continue,
+                };
+                let emoji = raw
+                    .get_field::<serde_json::Value>("content")
+                    .ok()
+                    .flatten()
+                    .and_then(|content| {
+                        content
+                            .get("m.relates_to")
+                            .and_then(|relates| relates.get("key"))
+                            .and_then(|key| key.as_str())
+                            .map(str::to_string)
+                    });
+                let Some(emoji) = emoji.filter(|value| !value.is_empty()) else {
+                    continue;
+                };
+                reactions.push(serde_json::json!({
+                    "emoji": emoji,
+                    "sender": sender,
+                }));
+            }
+            match page.prev_batch_token {
+                Some(token) if from.as_deref() != Some(token.as_str()) => from = Some(token),
+                _ => break,
+            }
+        }
+        let body = serde_json::json!({
+            "roomId": input.room_id,
+            "eventId": input.event_id,
+            "reactions": reactions,
+        });
+        Ok(single_text(body.to_string()))
+    }
+
+    #[tool(
+        description = "Move this account's read marker and visible read to one Matrix room event",
+        annotations(
+            read_only_hint = false,
+            destructive_hint = false,
+            idempotent_hint = true
+        )
+    )]
+    pub async fn mark_read(
+        &self,
+        Parameters(input): Parameters<MarkReadInput>,
+    ) -> Result<CallToolResult, McpError> {
+        use matrix_sdk::room::Receipts;
+        use ruma::events::fully_read::FullyReadEventContent;
+
+        let room = match self.get_room(&input.room_id) {
+            Ok(room) => room,
+            Err(error) => return Ok(error),
+        };
+        let named = match self.fetch_readable_event(&room, &input.event_id).await {
+            Ok(event) => event,
+            Err(error) => return Ok(error),
+        };
+        let named_id = match ruma::OwnedEventId::try_from(input.event_id.as_str()) {
+            Ok(id) => id,
+            Err(error) => {
+                return Ok(err_text(format!(
+                    "Error: Invalid event ID '{}': {error}",
+                    input.event_id
+                )))
+            }
+        };
+        let named_ts = event_timestamp(&named);
+        if let Ok(Some(raw_marker)) = room.account_data_static::<FullyReadEventContent>().await {
+            if let Ok(marker) = raw_marker.deserialize() {
+                if marker.content.event_id == named_id {
+                    return Ok(single_text(format!(
+                        "Read marker already at {}\nRoom ID: {}",
+                        input.event_id, input.room_id
+                    )));
+                }
+                if let Ok(marker_event) = self
+                    .fetch_readable_event(&room, marker.content.event_id.as_str())
+                    .await
+                {
+                    let marker_ts = event_timestamp(&marker_event);
+                    if named_ts <= marker_ts {
+                        return Ok(single_text(format!(
+                            "Read marker stays at {}\nRoom ID: {}",
+                            marker.content.event_id, input.room_id
+                        )));
+                    }
+                }
+            }
+        }
+        let receipts = Receipts::new()
+            .fully_read_marker(named_id.clone())
+            .public_read_receipt(named_id);
+        if let Err(error) = room.send_multiple_receipts(receipts).await {
+            return Ok(err_text(format!(
+                "Error: Failed to mark {} as read - {error}",
+                input.event_id
+            )));
+        }
+        Ok(single_text(format!(
+            "Marked read through {}\nRoom ID: {}",
+            input.event_id, input.room_id
+        )))
+    }
+
+    #[tool(
+        description = "Place one emoji reaction on a Matrix room event",
+        annotations(
+            read_only_hint = false,
+            destructive_hint = false,
+            idempotent_hint = false
+        )
+    )]
     pub async fn react_to_message(
         &self,
         Parameters(input): Parameters<ReactToMessageInput>,
@@ -1704,7 +2097,14 @@ Saved path: {}
         }
     }
 
-    #[tool(description = "Replace the text of a message this account sent")]
+    #[tool(
+        description = "Replace the text of a message this account sent",
+        annotations(
+            read_only_hint = false,
+            destructive_hint = false,
+            idempotent_hint = true
+        )
+    )]
     pub async fn edit_message(
         &self,
         Parameters(input): Parameters<EditMessageInput>,
@@ -1762,7 +2162,14 @@ Saved path: {}
         }
     }
 
-    #[tool(description = "Redact a Matrix room event this account is allowed to remove")]
+    #[tool(
+        description = "Redact a Matrix room event this account is allowed to remove",
+        annotations(
+            read_only_hint = false,
+            destructive_hint = true,
+            idempotent_hint = false
+        )
+    )]
     pub async fn redact_message(
         &self,
         Parameters(input): Parameters<RedactMessageInput>,
@@ -1798,7 +2205,12 @@ Saved path: {}
     }
 
     #[tool(
-        description = "Send a text message to a Matrix room and wait for the next qualifying reply"
+        description = "Send a text message to a Matrix room and wait for the next qualifying reply",
+        annotations(
+            read_only_hint = false,
+            destructive_hint = false,
+            idempotent_hint = false
+        )
     )]
     pub async fn send_and_wait(
         &self,
@@ -1879,7 +2291,12 @@ Saved path: {}
     }
 
     #[tool(
-        description = "Send a direct message to a Matrix user. Creates a new DM room if one doesn't exist"
+        description = "Send a direct message to a Matrix user. Creates a new DM room if one doesn't exist",
+        annotations(
+            read_only_hint = false,
+            destructive_hint = false,
+            idempotent_hint = false
+        )
     )]
     pub async fn send_direct_message(
         &self,
@@ -1966,7 +2383,14 @@ Saved path: {}
         )))
     }
 
-    #[tool(description = "Create a new Matrix room with customizable settings")]
+    #[tool(
+        description = "Create a new Matrix room with customizable settings",
+        annotations(
+            read_only_hint = false,
+            destructive_hint = false,
+            idempotent_hint = false
+        )
+    )]
     pub async fn create_room(
         &self,
         Parameters(input): Parameters<CreateRoomInput>,
@@ -2039,7 +2463,14 @@ Saved path: {}
         )))
     }
 
-    #[tool(description = "Join a Matrix room by room ID or alias")]
+    #[tool(
+        description = "Join a Matrix room by room ID or alias",
+        annotations(
+            read_only_hint = false,
+            destructive_hint = false,
+            idempotent_hint = true
+        )
+    )]
     pub async fn join_room(
         &self,
         Parameters(input): Parameters<JoinRoomInput>,
@@ -2133,7 +2564,56 @@ Saved path: {}
         )))
     }
 
-    #[tool(description = "Leave a Matrix room with an optional reason message")]
+    #[tool(
+        description = "Decline a pending Matrix room invitation",
+        annotations(
+            read_only_hint = false,
+            destructive_hint = true,
+            idempotent_hint = false
+        )
+    )]
+    pub async fn reject_invite(
+        &self,
+        Parameters(input): Parameters<RoomIdInput>,
+    ) -> Result<CallToolResult, McpError> {
+        let Ok(owned_id) = ruma::OwnedRoomId::try_from(input.room_id.as_str()) else {
+            return Ok(err_text(format!(
+                "Error: Invalid room ID format: {}",
+                input.room_id
+            )));
+        };
+        let Some(room) = self.client.get_room(&owned_id) else {
+            return Ok(err_text(format!(
+                "Error: No pending invite for room {}",
+                input.room_id
+            )));
+        };
+        if room.state() != matrix_sdk::RoomState::Invited {
+            return Ok(err_text(format!(
+                "Error: Room {} is not a pending invite",
+                input.room_id
+            )));
+        }
+        if let Err(error) = room.leave().await {
+            return Ok(err_text(format!(
+                "Error: Failed to decline invite for {} - {error}",
+                input.room_id
+            )));
+        }
+        Ok(single_text(format!(
+            "Declined invite for room {}",
+            input.room_id
+        )))
+    }
+
+    #[tool(
+        description = "Leave a Matrix room with an optional reason message",
+        annotations(
+            read_only_hint = false,
+            destructive_hint = true,
+            idempotent_hint = false
+        )
+    )]
     pub async fn leave_room(
         &self,
         Parameters(input): Parameters<LeaveRoomInput>,
@@ -2161,7 +2641,14 @@ Saved path: {}
         )))
     }
 
-    #[tool(description = "Invite a user to a Matrix room")]
+    #[tool(
+        description = "Invite a user to a Matrix room",
+        annotations(
+            read_only_hint = false,
+            destructive_hint = false,
+            idempotent_hint = false
+        )
+    )]
     pub async fn invite_user(
         &self,
         Parameters(input): Parameters<InviteUserInput>,
@@ -2190,7 +2677,14 @@ Saved path: {}
             input.target_user_id, name, input.room_id)))
     }
 
-    #[tool(description = "Update the display name of a Matrix room")]
+    #[tool(
+        description = "Update the display name of a Matrix room",
+        annotations(
+            read_only_hint = false,
+            destructive_hint = false,
+            idempotent_hint = true
+        )
+    )]
     pub async fn set_room_name(
         &self,
         Parameters(input): Parameters<SetRoomNameInput>,
@@ -2213,7 +2707,14 @@ Saved path: {}
         )))
     }
 
-    #[tool(description = "Update the topic/description of a Matrix room")]
+    #[tool(
+        description = "Update the topic/description of a Matrix room",
+        annotations(
+            read_only_hint = false,
+            destructive_hint = false,
+            idempotent_hint = true
+        )
+    )]
     pub async fn set_room_topic(
         &self,
         Parameters(input): Parameters<SetRoomTopicInput>,
@@ -2235,7 +2736,12 @@ Saved path: {}
     }
 
     #[tool(
-        description = "Initialize or verify E2EE for this device: unlock Secret Storage or create a cross-signing identity. Also runs at startup when E2EE_ENABLED=true."
+        description = "Initialize or verify E2EE for this device: unlock Secret Storage or create a cross-signing identity. Also runs at startup when E2EE_ENABLED=true.",
+        annotations(
+            read_only_hint = false,
+            destructive_hint = false,
+            idempotent_hint = true
+        )
     )]
     pub async fn bootstrap_e2ee(
         &self,
@@ -2289,7 +2795,12 @@ Saved path: {}
     }
 
     #[tool(
-        description = "Report whether this device is cross-signed and whether a room is encrypted"
+        description = "Report whether this device is cross-signed and whether a room is encrypted",
+        annotations(
+            read_only_hint = true,
+            destructive_hint = false,
+            idempotent_hint = true
+        )
     )]
     pub async fn get_encryption_status(
         &self,

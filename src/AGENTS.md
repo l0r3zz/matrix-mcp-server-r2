@@ -1,6 +1,6 @@
 # AGENTS.md -- Matrix MCP Server R2 (Rust)
 
-Unified Rust Matrix gateway for the Agent-Matrix fleet. Exposes 27 operational Matrix MCP tools via Streamable HTTP transport (`/mcp`) that transparently support Cross-Signed E2EE by default (including `send_file`, `download_file`, `react_to_message`, `edit_message`, `redact_message`, and `send_and_wait` for plaintext and E2EE rooms, enriched message metadata with `[event_id: $...]`, and `join_room` `serverNames` for Room v12), plus 2 E2EE management tools (`bootstrap_e2ee` and `get_encryption_status`) for 29 tools total, and serves as the single Matrix client and SQLite crypto store owner per agent container (with Stage 2 `003-integrated-matrix-bot` absorbing `matrix-bot` into `src/bot/`).
+Unified Rust Matrix gateway for the Agent-Matrix fleet. Exposes 30 operational Matrix MCP tools via Streamable HTTP transport (`/mcp`) that transparently support Cross-Signed E2EE by default (including `send_file`, `download_file`, `react_to_message`, `edit_message`, `redact_message`, `send_and_wait`, `get_reactions`, `mark_read`, and `reject_invite` for plaintext and E2EE rooms, a real `send_message` reply relation, enriched message metadata with `[event_id: $...]`, and `join_room` `serverNames` for Room v12), plus 2 E2EE management tools (`bootstrap_e2ee` and `get_encryption_status`) for 32 tools total, and serves as the single Matrix client and SQLite crypto store owner per agent container (with Stage 2 `003-integrated-matrix-bot` absorbing `matrix-bot` into `src/bot/`).
 
 ## Stack
 
@@ -59,7 +59,7 @@ src/
     secrets.rs         -- recovery-secret resolution
     cache.rs           -- TTL client cache (15-min TTL, periodic cleanup)
   mcp/
-    server.rs          -- MatrixMcpServer: #[tool_router], 29 #[tool] methods, including list_invitations, send_file, download_file, react_to_message, edit_message, redact_message, and send_and_wait
+    server.rs          -- MatrixMcpServer: #[tool_router], 32 #[tool] methods, including list_invitations, send_file, download_file, react_to_message, edit_message, redact_message, send_and_wait, get_reactions, mark_read, and reject_invite
   bot/
     mod.rs             -- Register the message handler on the shared client when BOT_ENABLED=true.
     trigger.rs         -- Prefixes from the session user id, and the decision order. An m.file in a two-member room is a FilePrompt. Any other room keeps m.file as DropNotText.
@@ -72,7 +72,8 @@ tests/
   config_tests.rs, cache_tests.rs, integration_tests.rs, health_tests.rs,
   server_tool_list_tests.rs, e2ee_tests.rs (`e2ee` feature), bot_invites.rs,
   bot_image_prompt.rs, bot_turn_signals.rs, bot_file_wake.rs,
-  mcp_room_tools.rs, mcp_send_and_wait.rs
+  mcp_room_tools.rs, mcp_send_and_wait.rs, mcp_reply.rs, mcp_get_reactions.rs,
+  mcp_mark_read.rs, mcp_reject_invite.rs
 spec/
   matrix-mcp-v1-v2.yml              -- v1/v2 API spec
   E2EE-Prep-Checklist-for-Rust-MCP-Server.md

@@ -2,13 +2,13 @@ spec:
   name: matrix-mcp-server-r2
   version: "2.0.0"
   summary: >
-    Unified Matrix MCP gateway for the Agent-Matrix fleet. Exposes 27 operational
+    Unified Matrix MCP gateway for the Agent-Matrix fleet. Exposes 30 operational
     Matrix tools (including send_file, download_file, react_to_message,
-    edit_message, redact_message, and send_and_wait) that transparently support
-    Cross-Signed E2EE by default (with automatic pre-flight /keys/query fallback
-    to unencrypted rooms when an invitee lacks cross-signed E2EE keys), plus 2
-    E2EE management/diagnostic tools (bootstrap_e2ee and get_encryption_status).
-    The surface is 29 tools.
+    edit_message, redact_message, send_and_wait, get_reactions, mark_read, and
+    reject_invite) that transparently support Cross-Signed E2EE by default (with
+    automatic pre-flight /keys/query fallback to unencrypted rooms when an
+    invitee lacks cross-signed E2EE keys), plus 2 E2EE management/diagnostic
+    tools (bootstrap_e2ee and get_encryption_status). The surface is 32 tools.
 
   goals:
     - Provide seamless E2EE-by-default on the existing 20 MCP tool names so external clients require zero tool-name changes.
@@ -112,9 +112,10 @@ concepts:
 apis:
   unified:
     description: >
-      Unified 27+2 (29 total) MCP tool surface. All 27 operational tools transparently handle both
+      Unified 30+2 (32 total) MCP tool surface. All 30 operational tools transparently handle both
       encrypted and unencrypted rooms. Key E2EE-enhanced and E2EE-specific tools are
-      specified below. The existing 25 names stay unchanged.
+      specified below. The existing 29 names stay unchanged. Every registered tool
+      carries readOnlyHint, destructiveHint, and idempotentHint.
 
     tools:
 
@@ -188,14 +189,21 @@ apis:
             replyToEventId:
               type: string
               nullable: true
+              description: When set, the sent message carries m.in_reply_to for that event. Omitted sends a plain message. Empty is rejected.
         response:
           type: object
           properties:
             eventId: { type: string }
             encrypted: { type: boolean }
+        hints:
+          readOnlyHint: false
+          destructiveHint: false
+          idempotentHint: false
         error_behavior:
           - If the room is encrypted and E2EE bootstrap is incomplete, return CryptoNotBootstrappedError.
           - Outbound room keys are withheld (m.unverified) from any member device that is not cross-signed.
+          - An empty replyToEventId, a missing event, an event from another room, or an unable-to-decrypt target returns an error and sends no message.
+          - A redacted target that the room still knows is sent if the homeserver accepts it. If the homeserver refuses, the call returns an error and sends no message.
 
       get_room_messages:
         name: get_room_messages
@@ -428,6 +436,79 @@ apis:
           - A refused redaction returns an error.
           - Encrypted rooms use the same bootstrap checks as send_message.
 
+      get_reactions:
+        name: get_reactions
+        summary: Read the reactions already on one Matrix room event.
+        request:
+          type: object
+          required: ["roomId", "eventId"]
+          properties:
+            roomId: { $ref: "#/concepts/RoomId" }
+            eventId: { type: string }
+        response:
+          type: object
+          properties:
+            roomId: { $ref: "#/concepts/RoomId" }
+            eventId: { type: string }
+            reactions:
+              type: array
+              items:
+                type: object
+                properties:
+                  emoji: { type: string }
+                  sender: { $ref: "#/concepts/UserId" }
+        hints:
+          readOnlyHint: true
+          destructiveHint: false
+          idempotentHint: true
+        error_behavior:
+          - A missing room, a missing event, or an event that cannot be read returns an error.
+          - An event with no reactions returns an empty list.
+          - A reaction that cannot be decrypted is omitted. The call still succeeds.
+
+      mark_read:
+        name: mark_read
+        summary: Move this account's read marker and visible read to one Matrix room event.
+        request:
+          type: object
+          required: ["roomId", "eventId"]
+          properties:
+            roomId: { $ref: "#/concepts/RoomId" }
+            eventId: { type: string }
+        response:
+          type: object
+          properties:
+            roomId: { $ref: "#/concepts/RoomId" }
+            eventId: { type: string }
+        hints:
+          readOnlyHint: false
+          destructiveHint: false
+          idempotentHint: true
+        error_behavior:
+          - A missing room, a missing event, or an unable-to-decrypt target returns an error and sends no receipt.
+          - An older event succeeds and leaves the marker where it was.
+          - A same-timestamp different event id succeeds and leaves the marker where it was.
+
+      reject_invite:
+        name: reject_invite
+        summary: Decline a pending Matrix room invitation.
+        request:
+          type: object
+          required: ["roomId"]
+          properties:
+            roomId: { $ref: "#/concepts/RoomId" }
+        response:
+          type: object
+          properties:
+            roomId: { $ref: "#/concepts/RoomId" }
+        hints:
+          readOnlyHint: false
+          destructiveHint: true
+          idempotentHint: false
+        error_behavior:
+          - A joined room, a left room, or a room with no pending invite returns an error. Membership stays unchanged.
+          - leave_room on a pending invite still declines that invite.
+
       send_and_wait:
         name: send_and_wait
         summary: Send a text message to a Matrix room and wait for the next qualifying reply.
@@ -457,6 +538,17 @@ apis:
           - A wait that ends with no qualifying reply returns a timeout error. The sent message remains in the room.
           - Own messages, reactions, typing, and unable-to-decrypt events do not qualify.
           - Encrypted rooms use the same bootstrap checks as send_message.
+
+  tool_hints:
+    description: >
+      Every registered tool carries readOnlyHint, destructiveHint, and idempotentHint.
+      Read-only tools, including get_reactions, list_invitations, get_notification_counts,
+      get_encryption_status, and download_file, are read-only and safe to repeat.
+      redact_message, leave_room, and reject_invite are destructive.
+      mark_read, join_room, set_room_name, set_room_topic, edit_message, and bootstrap_e2ee
+      are safe to repeat. send_message, send_file, send_direct_message, send_and_wait,
+      create_room, invite_user, and react_to_message are not safe to repeat.
+      Hints do not change Matrix behavior.
 
 tests:
   unencrypted_and_fallback:
