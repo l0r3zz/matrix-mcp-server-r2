@@ -28,6 +28,34 @@ fn err_text(text: impl Into<String>) -> CallToolResult {
     CallToolResult::error(vec![Content::text(text)])
 }
 
+async fn format_room_power_levels(
+    room: &matrix_sdk::Room,
+    user_id: Option<&ruma::UserId>,
+) -> String {
+    let Ok(levels) = room.power_levels().await else {
+        return "Power levels: unknown".into();
+    };
+    let this_account = match user_id {
+        Some(user_id) => match levels.for_user(user_id) {
+            ruma::events::room::power_levels::UserPowerLevel::Infinite => "infinite".into(),
+            ruma::events::room::power_levels::UserPowerLevel::Int(value) => value.to_string(),
+            _ => "unknown".into(),
+        },
+        None => "unknown".into(),
+    };
+    format!(
+        "Power levels:\nThis account: {}\nUsers default: {}\nEvents default: {}\nState default: {}\nInvite: {}\nKick: {}\nBan: {}\nRedact: {}",
+        this_account,
+        levels.users_default,
+        levels.events_default,
+        levels.state_default,
+        levels.invite,
+        levels.kick,
+        levels.ban,
+        levels.redact
+    )
+}
+
 fn invitation_name(room: &matrix_sdk::Room) -> Option<String> {
     if let Some(name) = room.name().filter(|name| !name.trim().is_empty()) {
         return Some(name);
@@ -892,7 +920,7 @@ impl MatrixMcpServer {
     }
 
     #[tool(
-        description = "Get detailed information about a Matrix room including name, topic, settings, and member count",
+        description = "Get detailed information about a Matrix room including name, topic, member count, encryption, join rules, history visibility, and power levels",
         annotations(
             read_only_hint = true,
             destructive_hint = false,
@@ -919,9 +947,26 @@ impl MatrixMcpServer {
             .canonical_alias()
             .map(|a| a.to_string())
             .unwrap_or_else(|| "No alias".into());
+        let join_rule = room
+            .join_rule()
+            .map(|rule| rule.as_str().to_string())
+            .unwrap_or_else(|| "unknown".into());
+        let history_visibility = room
+            .history_visibility()
+            .map(|visibility| visibility.as_str().to_string())
+            .unwrap_or_else(|| "unknown".into());
+        let power_levels = format_room_power_levels(&room, self.client.user_id()).await;
         Ok(single_text(format!(
-            "Room Information:\nName: {}\nRoom ID: {}\nAlias: {}\nTopic: {}\nMembers: {}\nEncrypted: {}",
-            name, room.room_id(), alias, topic, members, if is_encrypted { "Yes" } else { "No" }
+            "Room Information:\nName: {}\nRoom ID: {}\nAlias: {}\nTopic: {}\nMembers: {}\nEncrypted: {}\nJoin rule: {}\nHistory visibility: {}\n{}",
+            name,
+            room.room_id(),
+            alias,
+            topic,
+            members,
+            if is_encrypted { "Yes" } else { "No" },
+            join_rule,
+            history_visibility,
+            power_levels
         )))
     }
 
