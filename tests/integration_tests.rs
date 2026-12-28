@@ -127,6 +127,39 @@ fn sync_response_one_room() -> serde_json::Value {
                                 "content": { "topic": "A test room for integration tests" }
                             },
                             {
+                                "type": "m.room.join_rules",
+                                "state_key": "",
+                                "event_id": "$join_rules",
+                                "sender": "@alice:localhost",
+                                "origin_server_ts": 1699999002100u64,
+                                "content": { "join_rule": "invite" }
+                            },
+                            {
+                                "type": "m.room.history_visibility",
+                                "state_key": "",
+                                "event_id": "$history",
+                                "sender": "@alice:localhost",
+                                "origin_server_ts": 1699999002200u64,
+                                "content": { "history_visibility": "invited" }
+                            },
+                            {
+                                "type": "m.room.power_levels",
+                                "state_key": "",
+                                "event_id": "$power",
+                                "sender": "@alice:localhost",
+                                "origin_server_ts": 1699999002300u64,
+                                "content": {
+                                    "users": { "@bot:localhost": 100, "@alice:localhost": 50 },
+                                    "users_default": 0,
+                                    "events_default": 0,
+                                    "state_default": 50,
+                                    "invite": 0,
+                                    "kick": 50,
+                                    "ban": 50,
+                                    "redact": 50
+                                }
+                            },
+                            {
                                 "type": "m.room.member",
                                 "state_key": "@bot:localhost",
                                 "event_id": "$join_bot",
@@ -340,6 +373,32 @@ async fn test_get_room_info() {
         "Expected topic: {}",
         text
     );
+    assert!(
+        text.contains("Join rule: invite"),
+        "Expected join rule: {}",
+        text
+    );
+    assert!(
+        text.contains("History visibility: invited"),
+        "Expected history visibility: {}",
+        text
+    );
+    assert!(
+        text.contains("This account: 100"),
+        "Expected this account power: {}",
+        text
+    );
+    assert!(
+        text.contains("Users default: 0"),
+        "Expected users default: {}",
+        text
+    );
+    assert!(
+        text.contains("Invite: 0"),
+        "Expected invite power: {}",
+        text
+    );
+    assert!(text.contains("Kick: 50"), "Expected kick power: {}", text);
 }
 
 #[tokio::test]
@@ -453,7 +512,10 @@ async fn test_get_notification_counts() {
     let client = create_test_client(&mock).await;
     let server = build_server(client, &mock.uri());
 
-    let input = Parameters(GetNotificationCountsInput { room_filter: None });
+    let input = Parameters(GetNotificationCountsInput {
+        room_filter: None,
+        limit: None,
+    });
     let result = server
         .get_notification_counts(input)
         .await

@@ -103,6 +103,18 @@ pub async fn handle(room: &matrix_sdk::Room, ctx: &Arc<Runtime>, event: Incoming
                 answer_image(room, ctx, sender, event_id, caption, content).await;
             });
         }
+        Decision::FilePrompt { caption } => {
+            // The file task sends on this room after the handler returns.
+            let room = room.clone();
+            // The file task reads the runtime after the handler returns.
+            let ctx = Arc::clone(ctx);
+            let sender = event.sender.to_string();
+            let event_id = event.event_id.to_string();
+            let content = event.file_content.unwrap_or("").to_string();
+            tokio::spawn(async move {
+                answer_file(room, ctx, sender, event_id, caption, content).await;
+            });
+        }
         Decision::DropSelf
         | Decision::DropDuplicate
         | Decision::DropStale
@@ -119,6 +131,7 @@ async fn answer_with_agent_zero(
     prompt: String,
 ) {
     set_typing(&room, true).await;
+    place_mark(&ctx, &room, &event_id, MARK_EYES).await;
     let room_id = room.room_id().to_string();
     let (state_dir, choice) = resolve_context(&ctx, &room_id).await;
     let context_id = choice.context_id;
@@ -132,6 +145,7 @@ async fn answer_with_agent_zero(
         identity: ctx.identity.clone(),
         user_id: ctx.user_id.clone(),
         image: None,
+        file: None,
     };
     let outcome = agent_zero::ask(&turn, &context_id).await;
     let posted = match outcome {
@@ -144,7 +158,11 @@ async fn answer_with_agent_zero(
                     }
                 }
             }
-            send_reply(&room, &success.reply).await
+            let posted = send_reply(&room, &success.reply).await;
+            if posted {
+                place_mark(&ctx, &room, &event_id, MARK_CHECK).await;
+            }
+            posted
         }
         Err(AgentZeroError::AgentZeroAuth { .. } | AgentZeroError::AgentZeroUnavailable) => {
             tracing::warn!(
@@ -154,6 +172,9 @@ async fn answer_with_agent_zero(
             false
         }
     };
+    if !posted {
+        place_mark(&ctx, &room, &event_id, MARK_FAIL).await;
+    }
     settle_reply(&ctx, &event_id, posted).await;
     set_typing(&room, false).await;
 }
@@ -324,6 +345,7 @@ async fn answer_image_inner(
         return send_plain(room, ERR_UNREADABLE).await;
     };
     set_typing(room, true).await;
+    place_mark(ctx, room, event_id, MARK_EYES).await;
     let downloaded = room
         .client()
         .media()
@@ -341,6 +363,7 @@ async fn answer_image_inner(
         Err(_) => {
             log_image(room_id, event_id, "refuse_unreadable");
             let posted = send_plain(room, ERR_UNREADABLE).await;
+            place_mark(ctx, room, event_id, MARK_FAIL).await;
             set_typing(room, false).await;
             return posted;
         }
@@ -349,6 +372,7 @@ async fn answer_image_inner(
         log_image(room_id, event_id, stop_class(stop));
         let posted = send_plain(room, image_stop_text(stop)).await;
         drop(bytes);
+        place_mark(ctx, room, event_id, MARK_FAIL).await;
         set_typing(room, false).await;
         return posted;
     }
@@ -368,6 +392,7 @@ async fn answer_image_inner(
             declared_mimetype(&value),
             &bytes,
         )),
+        file: None,
     };
     drop(bytes);
     let outcome = agent_zero::ask(&turn, &context_id).await;
@@ -382,11 +407,19 @@ async fn answer_image_inner(
                     }
                 }
             }
-            send_reply(room, &success.reply).await
+            let posted = send_reply(room, &success.reply).await;
+            if posted {
+                place_mark(ctx, room, event_id, MARK_CHECK).await;
+            } else {
+                place_mark(ctx, room, event_id, MARK_FAIL).await;
+            }
+            posted
         }
         Err(AgentZeroError::AgentZeroAuth { .. } | AgentZeroError::AgentZeroUnavailable) => {
             log_image(room_id, event_id, "evaluator_failed");
-            send_plain(room, ERR_NO_ANSWER).await
+            let posted = send_plain(room, ERR_NO_ANSWER).await;
+            place_mark(ctx, room, event_id, MARK_FAIL).await;
+            posted
         }
     };
     set_typing(room, false).await;
@@ -403,6 +436,213 @@ fn stop_class(stop: ImageStop) -> &'static str {
 
 fn log_image(room_id: &str, event_id: &str, class: &'static str) {
     tracing::info!(room_id, event_id, class, "image prompt");
+}
+
+const ERR_FILE_SIZE: &str = "The file is too large. The prompt was not evaluated.";
+const ERR_FILE_UNREADABLE: &str = "The file could not be read. The prompt was not evaluated.";
+const MAX_FILE_BYTES: u64 = 10_485_760;
+
+fn log_file(room_id: &str, event_id: &str, class: &'static str) {
+    tracing::info!(room_id, event_id, class, "file prompt");
+}
+
+fn download_dir() -> std::path::PathBuf {
+    std::env::var("MATRIX_DOWNLOAD_DIR")
+        .ok()
+        .filter(|value| !value.trim().is_empty())
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(|| std::path::PathBuf::from("/a0/usr/workdir/downloads"))
+}
+
+fn safe_event_id(event_id: &str) -> String {
+    let mut safe = String::new();
+    for character in event_id.chars() {
+        if character.is_ascii_alphanumeric() || matches!(character, '.' | '_' | '-') {
+            safe.push(character);
+        }
+    }
+    if safe.is_empty() {
+        safe.push_str("event");
+    }
+    safe
+}
+
+fn saved_file_path(event_id: &str, filename: &str) -> std::path::PathBuf {
+    let ext = std::path::Path::new(filename)
+        .extension()
+        .and_then(|ext| ext.to_str())
+        .filter(|ext| {
+            !ext.is_empty()
+                && ext
+                    .chars()
+                    .all(|character| character.is_ascii_alphanumeric())
+        });
+    let name = match ext {
+        Some(ext) => format!("{}.{}", safe_event_id(event_id), ext),
+        None => safe_event_id(event_id),
+    };
+    download_dir().join(name)
+}
+
+fn declared_file_size(file: &ruma::events::room::message::FileMessageEventContent) -> Option<u64> {
+    file.info.as_ref().and_then(|info| info.size).map(u64::from)
+}
+
+fn file_prompt_text(caption: &str, path: &std::path::Path) -> String {
+    let path = path.display();
+    if caption.is_empty() {
+        format!("Saved file: {path}")
+    } else {
+        format!("{caption}\nSaved file: {path}")
+    }
+}
+
+async fn answer_file(
+    room: matrix_sdk::Room,
+    ctx: Arc<Runtime>,
+    sender: String,
+    event_id: String,
+    caption: String,
+    content: String,
+) {
+    let room_id = room.room_id().to_string();
+    let posted =
+        answer_file_inner(&room, &ctx, sender, &event_id, caption, &content, &room_id).await;
+    settle_reply(&ctx, &event_id, posted).await;
+}
+
+async fn answer_file_inner(
+    room: &matrix_sdk::Room,
+    ctx: &Arc<Runtime>,
+    sender: String,
+    event_id: &str,
+    caption: String,
+    content: &str,
+    room_id: &str,
+) -> bool {
+    let parsed = serde_json::from_str::<serde_json::Value>(content).ok();
+    let file = parsed.as_ref().and_then(|value| {
+        serde_json::from_value::<ruma::events::room::message::FileMessageEventContent>(
+            value.clone(),
+        )
+        .ok()
+    });
+    if let Some(size) = file.as_ref().and_then(declared_file_size) {
+        if size > MAX_FILE_BYTES {
+            log_file(room_id, event_id, "refuse_size");
+            return send_plain(room, ERR_FILE_SIZE).await;
+        }
+    }
+    set_typing(room, true).await;
+    place_mark(ctx, room, event_id, MARK_EYES).await;
+    let Some(file) = file else {
+        log_file(room_id, event_id, "refuse_unreadable");
+        let posted = send_plain(room, ERR_FILE_UNREADABLE).await;
+        place_mark(ctx, room, event_id, MARK_FAIL).await;
+        set_typing(room, false).await;
+        return posted;
+    };
+    let downloaded = room
+        .client()
+        .media()
+        .get_media_content(
+            &matrix_sdk::media::MediaRequestParameters {
+                // The media request stores its own source. The event content stays with this task.
+                source: file.source.clone(),
+                format: matrix_sdk::media::MediaFormat::File,
+            },
+            false,
+        )
+        .await;
+    let bytes = match downloaded {
+        Ok(bytes) => bytes,
+        Err(_) => {
+            log_file(room_id, event_id, "refuse_unreadable");
+            let posted = send_plain(room, ERR_FILE_UNREADABLE).await;
+            place_mark(ctx, room, event_id, MARK_FAIL).await;
+            set_typing(room, false).await;
+            return posted;
+        }
+    };
+    if bytes.is_empty() {
+        log_file(room_id, event_id, "refuse_unreadable");
+        let posted = send_plain(room, ERR_FILE_UNREADABLE).await;
+        drop(bytes);
+        place_mark(ctx, room, event_id, MARK_FAIL).await;
+        set_typing(room, false).await;
+        return posted;
+    }
+    if bytes.len() as u64 > MAX_FILE_BYTES {
+        log_file(room_id, event_id, "refuse_size");
+        let posted = send_plain(room, ERR_FILE_SIZE).await;
+        drop(bytes);
+        place_mark(ctx, room, event_id, MARK_FAIL).await;
+        set_typing(room, false).await;
+        return posted;
+    }
+    let filename = file.filename().to_string();
+    let path = saved_file_path(event_id, &filename);
+    if let Some(parent) = path.parent() {
+        if std::fs::create_dir_all(parent).is_err() {
+            log_file(room_id, event_id, "refuse_unreadable");
+            let posted = send_plain(room, ERR_FILE_UNREADABLE).await;
+            drop(bytes);
+            place_mark(ctx, room, event_id, MARK_FAIL).await;
+            set_typing(room, false).await;
+            return posted;
+        }
+    }
+    if std::fs::write(&path, &bytes).is_err() {
+        log_file(room_id, event_id, "refuse_unreadable");
+        let posted = send_plain(room, ERR_FILE_UNREADABLE).await;
+        drop(bytes);
+        place_mark(ctx, room, event_id, MARK_FAIL).await;
+        set_typing(room, false).await;
+        return posted;
+    }
+    let (state_dir, choice) = resolve_context(ctx, room_id).await;
+    let context_id = choice.context_id;
+    let prompt = with_rotation_note(file_prompt_text(&caption, &path), choice.rotated);
+    let turn = AgentZeroTurn {
+        api_url: ctx.a0_api_url.clone(),
+        state_dir,
+        room_id: room_id.to_string(),
+        sender,
+        prompt,
+        identity: ctx.identity.clone(),
+        user_id: ctx.user_id.clone(),
+        image: None,
+        file: Some(agent_zero::file_attachment(&filename, &bytes)),
+    };
+    drop(bytes);
+    let outcome = agent_zero::ask(&turn, &context_id).await;
+    let posted = match outcome {
+        Ok(success) => {
+            log_file(room_id, event_id, "sent");
+            {
+                let mut state = ctx.state.lock().await;
+                if state.remember_context(room_id, &success.context_id) {
+                    if let Err(error) = state.save() {
+                        tracing::warn!("Could not save room context: {error}");
+                    }
+                }
+            }
+            let posted = send_reply(room, &success.reply).await;
+            if posted {
+                place_mark(ctx, room, event_id, MARK_CHECK).await;
+            } else {
+                place_mark(ctx, room, event_id, MARK_FAIL).await;
+            }
+            posted
+        }
+        Err(AgentZeroError::AgentZeroAuth { .. } | AgentZeroError::AgentZeroUnavailable) => {
+            log_file(room_id, event_id, "evaluator_failed");
+            place_mark(ctx, room, event_id, MARK_FAIL).await;
+            false
+        }
+    };
+    set_typing(room, false).await;
+    posted
 }
 
 /// `true` when the context file size is past the cap. A `0` cap never trips.
@@ -540,6 +780,62 @@ pub(crate) async fn send_marked(
         room.send_raw("m.room.message", value).await.map(|_| ())
     } else {
         room.send(content).await.map(|_| ())
+    }
+}
+
+/// Allowed reaction keys for a triggered Agent Zero turn.
+const MARK_EYES: &str = "👀";
+const MARK_CHECK: &str = "✅";
+const MARK_FAIL: &str = "❌";
+
+/// Place one allowed mark unless this process already recorded that pair.
+///
+/// The state lock is dropped before the reaction send.
+async fn place_mark(ctx: &Arc<Runtime>, room: &matrix_sdk::Room, event_id: &str, key: &str) {
+    let first = {
+        let mut state = ctx.state.lock().await;
+        state.remember_mark(event_id, key)
+    };
+    if first {
+        send_mark(room, event_id, key).await;
+    }
+}
+
+/// Send one `m.reaction` on `event_id`. A failed send is logged and does not abort the turn.
+///
+/// The shared room client encrypts the reaction in an encrypted room.
+async fn send_mark(room: &matrix_sdk::Room, event_id: &str, key: &str) {
+    if key != MARK_EYES && key != MARK_CHECK && key != MARK_FAIL {
+        tracing::warn!(
+            room_id = %room.room_id(),
+            event_id,
+            key,
+            "Reaction key was not allowed"
+        );
+        return;
+    }
+    let owned_event_id = match ruma::OwnedEventId::try_from(event_id) {
+        Ok(owned_event_id) => owned_event_id,
+        Err(error) => {
+            tracing::warn!(
+                room_id = %room.room_id(),
+                event_id,
+                key,
+                "Reaction event id was not valid: {error}"
+            );
+            return;
+        }
+    };
+    let content = ruma::events::reaction::ReactionEventContent::new(
+        ruma::events::relation::Annotation::new(owned_event_id, key.to_string()),
+    );
+    if let Err(error) = room.send(content).await {
+        tracing::warn!(
+            room_id = %room.room_id(),
+            event_id,
+            key,
+            "Reaction was not sent: {error}"
+        );
     }
 }
 

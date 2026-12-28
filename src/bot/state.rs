@@ -26,6 +26,8 @@ pub struct BotState {
     inflight: HashSet<String>,
     /// Primary event id to every key claimed with it. Not written to disk.
     claimed: HashMap<String, Vec<String>>,
+    /// `(event_id, key)` pairs already sent by this process. Not written to disk.
+    mark_memory: HashSet<(String, String)>,
     dir: PathBuf,
 }
 
@@ -46,6 +48,7 @@ impl BotState {
             processed_event_ids,
             inflight: HashSet::new(),
             claimed: HashMap::new(),
+            mark_memory: HashSet::new(),
             dir,
         })
     }
@@ -125,6 +128,17 @@ impl BotState {
             super::trigger::push_processed(&mut self.processed_event_ids, &key);
         }
         self.save()
+    }
+
+    /// Record that `key` was sent for `event_id`. False when that pair was already recorded.
+    ///
+    /// Mark memory is not written to disk and is not consulted for typing.
+    pub fn remember_mark(&mut self, event_id: &str, key: &str) -> bool {
+        if event_id.is_empty() || key.is_empty() {
+            return false;
+        }
+        self.mark_memory
+            .insert((event_id.to_string(), key.to_string()))
     }
 
     /// Write both JSON files. Does not create `sync_cursor.json`.
@@ -220,6 +234,19 @@ mod tests {
             state.processed_event_ids.last().map(String::as_str),
             Some("$e1004")
         );
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn the_same_mark_pair_is_accepted_once_and_a_different_key_is_accepted() {
+        let dir = temp_dir("marks");
+        let mut state = BotState::load(&dir).expect("load");
+        assert!(state.remember_mark("$prompt", "👀"));
+        assert!(!state.remember_mark("$prompt", "👀"));
+        assert!(state.remember_mark("$prompt", "✅"));
+        assert!(state.remember_mark("$other", "👀"));
+        let reloaded = BotState::load(&dir).expect("reload");
+        assert!(reloaded.mark_memory.is_empty());
         let _ = fs::remove_dir_all(dir);
     }
 }

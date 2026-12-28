@@ -112,9 +112,20 @@ fn register_message_handler(client: &matrix_sdk::Client, ctx: Arc<Runtime>) {
                                 // The trigger keeps its own copy of the body.
                                 (Some("m.image".to_string()), Some(image.body.clone()))
                             }
+                            MessageType::File(file) => {
+                                // The trigger keeps its own copy of the body.
+                                (Some("m.file".to_string()), Some(file.body.clone()))
+                            }
                             _ => (None, None),
                         };
                         let image_content = if msgtype.as_deref() == Some("m.image") {
+                            raw_value
+                                .get("content")
+                                .and_then(|content| serde_json::to_string(content).ok())
+                        } else {
+                            None
+                        };
+                        let file_content = if msgtype.as_deref() == Some("m.file") {
                             raw_value
                                 .get("content")
                                 .and_then(|content| serde_json::to_string(content).ok())
@@ -130,6 +141,7 @@ fn register_message_handler(client: &matrix_sdk::Client, ctx: Arc<Runtime>) {
                             body,
                             decrypt_error: None,
                             image_content,
+                            file_content,
                             from_agent: trigger::is_agent_message(raw_value.get("content")),
                         }
                     }
@@ -142,6 +154,7 @@ fn register_message_handler(client: &matrix_sdk::Client, ctx: Arc<Runtime>) {
                         body: None,
                         decrypt_error: None,
                         image_content: None,
+                        file_content: None,
                         from_agent: false,
                     },
                 };
@@ -199,6 +212,7 @@ async fn on_encrypted(
                     body: None,
                     decrypt_error: Some(utd_reason_token(&utd_info.reason).to_string()),
                     image_content: None,
+                    file_content: None,
                     from_agent: false,
                 }
             } else {
@@ -214,6 +228,7 @@ async fn on_encrypted(
             body: None,
             decrypt_error: Some(error.to_string()),
             image_content: None,
+            file_content: None,
             from_agent: false,
         },
     };
@@ -266,6 +281,13 @@ fn owned_from_raw(
     } else {
         None
     };
+    let file_content = if msgtype.as_deref() == Some("m.file") {
+        content
+            .as_ref()
+            .and_then(|value| serde_json::to_string(value).ok())
+    } else {
+        None
+    };
     OwnedIncoming {
         event_id,
         sender,
@@ -275,6 +297,7 @@ fn owned_from_raw(
         body,
         decrypt_error: None,
         image_content,
+        file_content,
         from_agent: trigger::is_agent_message(content.as_ref()),
     }
 }
@@ -317,6 +340,7 @@ struct OwnedIncoming {
     body: Option<String>,
     decrypt_error: Option<String>,
     image_content: Option<String>,
+    file_content: Option<String>,
     from_agent: bool,
 }
 
@@ -331,6 +355,7 @@ impl OwnedIncoming {
             body: self.body.as_deref(),
             decrypt_error: self.decrypt_error.as_deref(),
             image_content: self.image_content.as_deref(),
+            file_content: self.file_content.as_deref(),
             from_agent: self.from_agent,
         }
     }
