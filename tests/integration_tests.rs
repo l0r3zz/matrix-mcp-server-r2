@@ -512,7 +512,10 @@ async fn test_get_notification_counts() {
     let client = create_test_client(&mock).await;
     let server = build_server(client, &mock.uri());
 
-    let input = Parameters(GetNotificationCountsInput { room_filter: None });
+    let input = Parameters(GetNotificationCountsInput {
+        room_filter: None,
+        limit: None,
+    });
     let result = server
         .get_notification_counts(input)
         .await

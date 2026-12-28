@@ -136,6 +136,10 @@ pub struct GetNotificationCountsInput {
     #[schemars(description = "Optional room ID to get counts for specific room only")]
     #[serde(rename = "roomFilter")]
     pub room_filter: Option<String>,
+    #[schemars(
+        description = "Maximum unread messages to return when roomFilter is set (default: 20)"
+    )]
+    pub limit: Option<i64>,
 }
 
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
@@ -1367,7 +1371,7 @@ impl MatrixMcpServer {
     }
 
     #[tool(
-        description = "Get unread message counts and notification status for Matrix rooms",
+        description = "Get unread message counts and notification status for Matrix rooms. When roomFilter is set, also return the unread messages after this account's read marker",
         annotations(
             read_only_hint = true,
             destructive_hint = false,
@@ -1411,14 +1415,24 @@ impl MatrixMcpServer {
             }
         }
         if input.room_filter.is_some() {
-            return Ok(if room_texts.is_empty() {
-                single_text(format!(
+            let room = filtered[0];
+            let slice = match self
+                .unread_slice(room, input.limit.unwrap_or(20).max(1) as usize)
+                .await
+            {
+                Ok(text) => text,
+                Err(error) => return Ok(error),
+            };
+            let mut texts = if room_texts.is_empty() {
+                vec![format!(
                     "No notifications in room {}",
                     input.room_filter.as_deref().unwrap_or("")
-                ))
+                )]
             } else {
-                text_result(room_texts)
-            });
+                room_texts
+            };
+            texts.push(slice);
+            return Ok(text_result(texts));
         }
         if room_texts.is_empty() {
             return Ok(single_text("No unread notifications across all rooms"));
@@ -1426,6 +1440,95 @@ impl MatrixMcpServer {
         let mut texts = vec![format!("Notification Summary:\nTotal unread messages: {}\nTotal mentions/highlights: {}\nRooms with notifications: {}", total_unread, total_mentions, room_texts.len())];
         texts.extend(room_texts);
         Ok(text_result(texts))
+    }
+
+    async fn unread_slice(
+        &self,
+        room: &matrix_sdk::Room,
+        limit: usize,
+    ) -> std::result::Result<String, CallToolResult> {
+        use ruma::events::fully_read::FullyReadEventContent;
+
+        let marker = match room.account_data_static::<FullyReadEventContent>().await {
+            Ok(Some(raw)) => raw
+                .deserialize()
+                .ok()
+                .map(|event| event.content.event_id.to_string()),
+            Ok(None) => None,
+            Err(error) => {
+                return Err(err_text(format!(
+                    "Error: Failed to read the read marker - {error}"
+                )))
+            }
+        };
+        let own_user = self
+            .client
+            .user_id()
+            .map(|user_id| user_id.as_str().to_string());
+        let mut collected: Vec<String> = Vec::new();
+        let mut from: Option<String> = None;
+        let mut found_marker = false;
+        let mut pages = 0;
+        while pages < 10 && collected.len() < limit && (marker.is_none() || !found_marker) {
+            pages += 1;
+            let mut opts = matrix_sdk::room::MessagesOptions::backward();
+            opts.limit = ruma::UInt::from(50u32);
+            if let Some(token) = from.as_deref() {
+                opts = opts.from(token);
+            }
+            let messages = match room.messages(opts).await {
+                Ok(messages) => messages,
+                Err(error) => {
+                    return Err(err_text(format!(
+                        "Error: Failed to get unread messages - {error}"
+                    )))
+                }
+            };
+            if messages.chunk.is_empty() {
+                break;
+            }
+            for event in &messages.chunk {
+                let event_id = event
+                    .kind
+                    .raw()
+                    .get_field::<String>("event_id")
+                    .ok()
+                    .flatten();
+                if marker.as_deref() == event_id.as_deref() {
+                    found_marker = true;
+                    break;
+                }
+                if own_user.as_deref() == Some(event_sender(event).as_str()) {
+                    continue;
+                }
+                let parsed = Self::parse_message_events(std::slice::from_ref(event));
+                if let Some((sender, meta, body, _)) = parsed.into_iter().next() {
+                    collected.push(format!("{sender}{meta}: {body}"));
+                    if collected.len() >= limit {
+                        break;
+                    }
+                }
+            }
+            match messages.end {
+                Some(token) if !found_marker && collected.len() < limit => from = Some(token),
+                _ => break,
+            }
+        }
+        if marker.is_none() && collected.len() > limit {
+            collected.truncate(limit);
+        }
+        let marker_line = match marker.as_deref() {
+            Some(event_id) if found_marker => format!("Read marker: {event_id}"),
+            Some(event_id) => format!("Read marker: {event_id} (not reached)"),
+            None => "Read marker: none".into(),
+        };
+        if collected.is_empty() {
+            return Ok(format!("{marker_line}\nUnread messages: none"));
+        }
+        Ok(format!(
+            "{marker_line}\nUnread messages:\n{}",
+            collected.join("\n")
+        ))
     }
 
     #[tool(

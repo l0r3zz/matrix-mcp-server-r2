@@ -1,21 +1,21 @@
 # Upgrade guide: matrix-mcp-server-r2 to v0.5
 
-This guide moves an agent that already runs matrix-mcp-server-r2 v0.4.1 to the v0.5 line. The previous release is v0.4.1. v0.5 keeps the same Matrix device and the same crypto store. It adds eyes, check, and failure marks on a triggered Agent Zero turn, a generic file wake in a two-member room, and four tools: `react_to_message`, `edit_message`, `redact_message`, and `send_and_wait`.
+This guide moves an agent that already runs matrix-mcp-server-r2 v0.4.1 to the v0.5 line. The previous release is v0.4.1. v0.5 keeps the same Matrix device and the same crypto store. It adds eyes, check, and failure marks on a triggered Agent Zero turn, a generic file wake in a two-member room, and seven tools: `react_to_message`, `edit_message`, `redact_message`, `send_and_wait`, `get_reactions`, `mark_read`, and `reject_invite`. `send_message` can reply. `get_room_info` reports join rule, history visibility, and power levels. `get_notification_counts` can return the unread slice for one room.
 
-`Cargo.toml` on `release/v0.5` still reports `0.5.0`. The published tag `v0.5.0` and image `ghcr.io/l0r3zz/matrix-mcp-server-r2:0.5.0` are the 25-tool freeze. That image does not include file wake or the four new tools. Build `release/v0.5`, or wait for the next published tag, to install the 29-tool binary.
+`Cargo.toml` on `release/v0.5` still reports `0.5.0`. The published tag `v0.5.0` and image `ghcr.io/l0r3zz/matrix-mcp-server-r2:0.5.0` are the 25-tool freeze. That image does not include file wake or the later tools. Build `release/v0.5`, or wait for the next published tag, to install the 32-tool binary.
 
 ## Which guide
 
 | You are on | Do this first |
 |------------|----------------|
 | v0.4.1 with `BOT_ENABLED=true` and `run_bot` stopped | This guide |
-| tagged v0.5.0 (25 tools) | This guide, using a 29-tool binary built from `release/v0.5` |
+| tagged v0.5.0 (25 tools) | This guide, using a 32-tool binary built from `release/v0.5` |
 | v0.4.0 | Replace the binary with v0.4.1, then this guide |
 | v0.3.x | [`docs/upgrade-to-v0.4.0.md`](upgrade-to-v0.4.0.md), then this guide |
 
 ## What changes
 
-- The MCP tool surface is 29 tools. `spec/matrix-mcp-v1-v2.yml` adds `react_to_message`, `edit_message`, `redact_message`, and `send_and_wait`. The previous 25 names stay unchanged.
+- The MCP tool surface is 32 tools. `spec/matrix-mcp-v1-v2.yml` adds `react_to_message`, `edit_message`, `redact_message`, `send_and_wait`, `get_reactions`, `mark_read`, and `reject_invite`. The previous 25 names stay unchanged.
 - With `BOT_ENABLED=true`, a triggered text or image turn still shows typing. The triggering message also gets one `👀`.
 - After the model answer is posted, typing stops and the same message gets one `✅`. `👀` stays.
 - A started turn that posts no model answer gets one `❌` and no `✅`.
@@ -23,7 +23,7 @@ This guide moves an agent that already runs matrix-mcp-server-r2 v0.4.1 to the v
 - With `BOT_ENABLED=true`, one generic `m.file` in a room with exactly two joined members wakes Agent Zero. The file is saved under `MATRIX_DOWNLOAD_DIR` (default `/a0/usr/workdir/downloads`). The prompt carries the saved path and one `{filename, base64}` attachment. A larger room stays quiet. The size limit stays 10 MB (`10_485_760` bytes).
 - `send_and_wait` works with `BOT_ENABLED` false or true. Default wait is 60 seconds. Minimum 1. Maximum 300.
 
-`GET /health` still reports `version`, `e2ee`, `crossSigned`, and `botEnabled`. After this upgrade, `version` is `0.5.0`. Confirm the 29-tool surface with `tools/list`. The version string alone does not distinguish the 25-tool tag from this branch.
+`GET /health` still reports `version`, `e2ee`, `crossSigned`, and `botEnabled`. After this upgrade, `version` is `0.5.0`. Confirm the 32-tool surface with `tools/list`. The version string alone does not distinguish the 25-tool tag from this branch.
 
 In an encrypted room, `matrix-sdk` 0.19.1 sends `m.reaction` as plaintext. The model reply in that room stays encrypted.
 
@@ -33,7 +33,7 @@ In an encrypted room, `matrix-sdk` 0.19.1 sends `m.reaction` as plaintext. The m
 - Do not restart the agent container. Restart only `run_mcp`.
 - Do not start `run_bot`. The integrated bot stays on while `run_bot` stays stopped.
 - Do not change `CRYPTO_STORE_PATH`, the recovery key, or the Matrix access token as part of this upgrade.
-- Do not treat `ghcr.io/l0r3zz/matrix-mcp-server-r2:0.5.0` as the 29-tool image. That tag is the 25-tool freeze. Its binary sha256 is `cb56b67cd7c65232137d3658547d3d86319a0c3af17ebd53cb76007a570dc6d2`.
+- Do not treat `ghcr.io/l0r3zz/matrix-mcp-server-r2:0.5.0` as the 32-tool image. That tag is the 25-tool freeze. Its binary sha256 is `cb56b67cd7c65232137d3658547d3d86319a0c3af17ebd53cb76007a570dc6d2`.
 
 ## Upgrade one agent
 
@@ -52,7 +52,7 @@ Record the device id before the swap:
 docker exec agent0-N cat /a0/usr/workdir/matrix-mcp-server/crypto-store/.device-id
 ```
 
-### 2. Install the 29-tool binary
+### 2. Install the 32-tool binary
 
 Build `release/v0.5` with `--features e2ee`, or use a later published tag once one exists. `--version` still prints `matrix-mcp-server-r2 0.5.0`.
 
@@ -76,7 +76,7 @@ docker exec agent0-N /a0/usr/workdir/matrix-mcp-server/matrix-mcp-server-r2 --ve
 docker exec agent0-N supervisorctl start run_mcp
 ```
 
-`deploy-mms-r2-to-agent.sh` still defaults to tag `0.4.0.2`. If you use it, set `MMS_R2_TAG` only after a 29-tool image is published. Then stop and start `run_mcp` yourself. Do not follow that script's hint to run `switch-mcp-server.sh rust`. The script's `all` target covers agents 1 through 5. Deploy agent 6 by instance number.
+`deploy-mms-r2-to-agent.sh` still defaults to tag `0.4.0.2`. If you use it, set `MMS_R2_TAG` only after a 32-tool image is published. Then stop and start `run_mcp` yourself. Do not follow that script's hint to run `switch-mcp-server.sh rust`. The script's `all` target covers agents 1 through 5. Deploy agent 6 by instance number.
 
 ### 3. Check health
 
@@ -96,7 +96,7 @@ Pass when all of these are true:
 - the device id is the same string you recorded in step 1
 - `run_mcp` is `RUNNING`
 - `run_bot` is still `EXITED` or `STOPPED`
-- `tools/list` returns 29 names, including `react_to_message`, `edit_message`, `redact_message`, and `send_and_wait`
+- `tools/list` returns 32 names, including `react_to_message`, `edit_message`, `redact_message`, `send_and_wait`, `get_reactions`, `mark_read`, and `reject_invite`
 
 `supervisorctl status` returns exit code 3 when `run_bot` is `EXITED`. That is the expected state.
 

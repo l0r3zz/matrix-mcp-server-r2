@@ -509,6 +509,30 @@ apis:
           - A joined room, a left room, or a room with no pending invite returns an error. Membership stays unchanged.
           - leave_room on a pending invite still declines that invite.
 
+      get_notification_counts:
+        name: get_notification_counts
+        summary: Report unread counts. When roomFilter is set, also return the unread messages after this account's read marker.
+        request:
+          type: object
+          properties:
+            roomFilter:
+              $ref: "#/concepts/RoomId"
+              nullable: true
+            limit:
+              type: integer
+              default: 20
+              description: Used only when roomFilter is set.
+        hints:
+          readOnlyHint: true
+          destructiveHint: false
+          idempotentHint: true
+        error_behavior:
+          - A missing roomFilter room returns an error.
+          - A call with no roomFilter returns counts only.
+          - A room with no read marker returns the latest messages up to limit.
+          - This account's own messages stay out of the unread slice.
+          - The call does not mark the room read.
+
       send_and_wait:
         name: send_and_wait
         summary: Send a text message to a Matrix room and wait for the next qualifying reply.
